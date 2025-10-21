@@ -13,6 +13,7 @@ RUN apt-get update && apt-get install -y \
     wget \
     ca-certificates \
     fonts-liberation \
+    fonts-unifont \
     libasound2 \
     libatk-bridge2.0-0 \
     libatk1.0-0 \
@@ -30,6 +31,16 @@ RUN apt-get update && apt-get install -y \
     libxfixes3 \
     libxkbcommon0 \
     libxrandr2 \
+    libglib2.0-0 \
+    libnss3-tools \
+    libpango-1.0-0 \
+    libx11-xcb1 \
+    libxcb1 \
+    libxcursor1 \
+    libxi6 \
+    libxss1 \
+    libxtst6 \
+    libxcb-dri3-0 \
     xdg-utils \
     && rm -rf /var/lib/apt/lists/*
 
@@ -44,6 +55,7 @@ COPY 00-data-ingestion/external-data-collector/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Install Playwright browsers (Chromium for scraping)
+# Dependencies installed manually above for Debian Trixie compatibility
 RUN playwright install chromium
 
 # Copy application code

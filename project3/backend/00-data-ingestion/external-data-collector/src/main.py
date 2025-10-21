@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from config import Config
 from scrapers.mql5_historical_scraper import MQL5HistoricalScraper
+from scrapers.forexfactory_scraper import ForexFactoryScraper
 from scrapers.fred_economic import FREDEconomicCollector
 from scrapers.coingecko_sentiment import CoinGeckoSentimentCollector
 from scrapers.fear_greed_index import FearGreedIndexCollector
@@ -121,6 +122,17 @@ class ExternalDataCollector:
                 scraper_name = 'mql5_economic_calendar'
                 logger.info(f"✅ MQL5 Economic Calendar | Parser: BeautifulSoup | DB: {bool(db_conn)}")
 
+            # ForexFactory Economic Calendar (with historical support)
+            elif scraper_config.source == 'forexfactory.com':
+                db_conn = self.config.get_db_connection_string()
+
+                scraper = ForexFactoryScraper(
+                    db_connection_string=db_conn,
+                    publisher=self.publisher
+                )
+                scraper_name = 'forexfactory_economic_calendar'
+                logger.info(f"✅ ForexFactory Economic Calendar | Stealth: ON | DB: {bool(db_conn)}")
+
             # FRED Economic Indicators
             elif scraper_config.source == 'fred.stlouisfed.org':
                 fred_api_key = scraper_config.api_key
@@ -197,16 +209,22 @@ class ExternalDataCollector:
 
         months_back = self.config.backfill_config.get('months_back', 12)
 
-        if 'mql5_economic_calendar' in self.scrapers:
-            scraper_data = self.scrapers['mql5_economic_calendar']
+        # Try ForexFactory first (has historical support)
+        if 'forexfactory_economic_calendar' in self.scrapers:
+            scraper_data = self.scrapers['forexfactory_economic_calendar']
             scraper = scraper_data['scraper']
 
             try:
-                await scraper.backfill_historical_data(months_back=months_back)
-                logger.info("✅ Initial backfill completed")
+                await scraper.backfill_historical(months_back=months_back)
+                logger.info("✅ ForexFactory backfill completed")
             except Exception as e:
-                logger.error(f"❌ Backfill failed: {e}", exc_info=True)
+                logger.error(f"❌ ForexFactory backfill failed: {e}", exc_info=True)
                 self.metrics['errors'] += 1
+
+        # MQL5 backfill (forward-only, no historical support)
+        elif 'mql5_economic_calendar' in self.scrapers:
+            logger.warning("⚠️  MQL5 does not support historical backfill (forward-only)")
+            logger.info("ℹ️  MQL5 will scrape upcoming events only")
 
     async def _scraping_loop(self, scraper_name: str, scraper_data: dict):
         """Main scraping loop for a scraper"""
@@ -234,6 +252,12 @@ class ExternalDataCollector:
                     stats = await scraper.tracker.get_coverage_stats()
                     self.metrics['events_scraped'] = stats.get('total_events', 0)
                     self.metrics['dates_tracked'] = stats.get('total_dates', 0)
+
+                # ForexFactory scraper uses scrape_week (current week only)
+                elif scraper_name == 'forexfactory_economic_calendar':
+                    from datetime import date
+                    events = await scraper.scrape_week(date.today())
+                    logger.info(f"   📊 Scraped {len(events)} events from current week")
 
                 # All other collectors use collect()
                 else:
@@ -296,6 +320,15 @@ class ExternalDataCollector:
                 logger.info("✅ MQL5 browser closed")
             except Exception as e:
                 logger.error(f"⚠️ Failed to close MQL5 browser: {e}")
+
+        # Close ForexFactory scraper browser (Playwright)
+        if 'forexfactory_economic_calendar' in self.scrapers:
+            try:
+                scraper = self.scrapers['forexfactory_economic_calendar']['scraper']
+                await scraper.close_browser()
+                logger.info("✅ ForexFactory browser closed")
+            except Exception as e:
+                logger.error(f"⚠️ Failed to close ForexFactory browser: {e}")
 
         # Close publisher
         if self.publisher:

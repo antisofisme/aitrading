@@ -654,6 +654,11 @@ services:
       - NATS_URL=nats://nats-1:4222,nats://nats-2:4222,nats://nats-3:4222
       - KAFKA_BROKERS=suho-kafka:9092
 
+      # Proxy settings for WARP (bypass IP blocking for ForexFactory)
+      - HTTP_PROXY=socks5://suho-warp:1080
+      - HTTPS_PROXY=socks5://suho-warp:1080
+      - NO_PROXY=suho-clickhouse,suho-postgresql,nats-1,nats-2,nats-3,suho-kafka
+
       # Python
       - PYTHONUNBUFFERED=1
     volumes:
@@ -663,6 +668,8 @@ services:
     networks:
       - suho-trading-network
     depends_on:
+      warp:
+        condition: service_healthy
       nats-1:
         condition: service_healthy
       nats-2:

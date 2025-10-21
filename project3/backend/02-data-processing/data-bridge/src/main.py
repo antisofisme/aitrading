@@ -5,15 +5,16 @@ Subscribes to NATS for market data and saves to databases
 Hybrid Architecture Phase 1: NATS-only for market data
 """
 import asyncio
-import logging
 import signal
 import sys
+import os
 from datetime import datetime
 from pathlib import Path
 
-# Add paths
-sys.path.insert(0, str(Path(__file__).parent))
-sys.path.insert(0, '/app/central-hub/shared')  # Access to Database Manager
+# Add paths - order matters! Most specific first
+sys.path.insert(0, str(Path(__file__).parent))  # /app/src
+sys.path.insert(0, '/app/shared')  # Project shared (logging, config, publishers)
+sys.path.insert(0, '/app/central-hub/shared')  # Central Hub shared (database manager)
 
 from config import Config
 from nats_subscriber import NATSSubscriber
@@ -24,13 +25,15 @@ from retry_queue import RetryQueue
 # Import Database Manager from Central Hub
 from components.data_manager import DataRouter, TickData, CandleData
 
-# Setup logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s | %(levelname)-8s | %(name)-20s | %(message)s',
-    datefmt='%Y-%m-%d %H:%M:%S'
+# Use shared centralized logging
+from shared.components.logging import setup_service_logger, print_startup_banner, print_shutdown_banner
+
+# Setup centralized logging
+logger = setup_service_logger(
+    service_name='data-bridge',
+    log_level=os.getenv('LOG_LEVEL', 'INFO'),
+    log_file='/var/log/data-bridge/bridge.log'
 )
-logger = logging.getLogger(__name__)
 
 # Backpressure thresholds
 MAX_BUFFER_SIZE = 50_000  # Max 50k messages
@@ -94,12 +97,16 @@ class DataBridge:
         self.last_pause_time = None
         self.last_resume_time = None
 
-        logger.info("=" * 80)
-        logger.info("DATA BRIDGE - INTELLIGENT ROUTING + RETRY QUEUE")
-        logger.info("=" * 80)
-        logger.info(f"🆔 Instance ID: {self.instance_id} (#{self.instance_number})")
-        logger.info(f"Instance ID: {self.config.instance_id}")
-        logger.info(f"Log Level: {self.config.log_level}")
+        print_startup_banner(
+            service_name="DATA BRIDGE",
+            instance_id=self.instance_id,
+            config_mode="Central Hub + Environment Variables",
+            extra_info={
+                "Instance Number": f"#{self.instance_number}",
+                "Log Level": self.config.log_level,
+                "Mode": "NATS Consumer + Database Router"
+            }
+        )
 
     async def start(self):
         """Start the Data Bridge"""
@@ -108,7 +115,7 @@ class DataBridge:
 
             # Initialize Central Hub client and fetch configs
             logger.info("📡 Connecting to Central Hub...")
-            await self.config.initialize_central_hub()
+            await self.config.init_async()
             logger.info("✅ Central Hub configuration loaded")
 
             # Import retry utility
@@ -781,7 +788,11 @@ class DataBridge:
             logger.info(f"    - Failed to DLQ: {retry_stats.get('total_failed_to_dlq', 0)}")
             logger.info(f"    - Dropped (overflow): {retry_stats.get('total_dropped', 0)}")
         logger.info("=" * 80)
-        logger.info("✅ Data Bridge stopped gracefully")
+
+        print_shutdown_banner(
+            service_name="DATA BRIDGE",
+            uptime_seconds=(datetime.utcnow() - self.start_time).total_seconds()
+        )
 
     def handle_signal(self, signum, frame):
         """Handle shutdown signals"""

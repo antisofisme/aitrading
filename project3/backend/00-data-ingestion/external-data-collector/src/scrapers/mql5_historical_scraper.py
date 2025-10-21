@@ -187,10 +187,11 @@ class MQL5HistoricalScraper:
                 prev_sibling = row.find_previous_sibling('div', class_='ec-table__title')
                 if prev_sibling:
                     date_text = prev_sibling.get_text(strip=True)
-                    # Parse "13 October, Monday" → 2025-10-13
+                    # Parse "13 October, Monday" → YYYY-10-13 (use target_date year if available)
                     try:
                         parts = date_text.split(',')[0].strip()  # "13 October"
-                        year = datetime.now().year
+                        # Use target_date year for historical scraping, otherwise current year
+                        year = target_date.year if target_date else datetime.now().year
                         parsed_date = datetime.strptime(f"{parts} {year}", "%d %B %Y").date()
                         current_date = parsed_date.isoformat()
                     except:
