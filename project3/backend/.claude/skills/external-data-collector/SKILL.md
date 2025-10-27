@@ -144,6 +144,96 @@ FRED_API_KEY=your_key               # Federal Reserve API
 # Yahoo Finance requires no API key (free)
 ```
 
+### Config Management (Infrastructure as Code)
+
+**Source of Truth**: `configs/services/external-data-collector.yaml`
+
+All operational configurations are stored as YAML files in Git for disaster recovery:
+
+```yaml
+# configs/services/external-data-collector.yaml
+service_name: external-data-collector
+version: "2.0"
+
+operational:
+  economic_calendar:
+    enabled: true
+    source: "tradingview.com"
+    priority: 1
+    scrape_interval: 3600
+    lookforward_days: 30
+    impact_levels:
+      - high
+      - medium
+  fred_indicators:
+    enabled: true
+    source: "fred.stlouisfed.org"
+    priority: 2
+    scrape_interval: 14400
+    indicators:
+      - GDP
+      - UNRATE
+      - CPIAUCSL
+      - DFF
+      - DGS10
+      - DEXUSEU
+      - DEXJPUS
+  commodity_prices:
+    enabled: true
+    source: "finance.yahoo.com"
+    priority: 5
+    scrape_interval: 1800
+    cache_ttl_minutes: 15
+    symbols:
+      - "GC=F"
+      - "CL=F"
+      - "SI=F"
+      - "HG=F"
+      - "NG=F"
+  storage:
+    type: "json"
+    json_path: "/app/data"
+  messaging:
+    nats_enabled: true
+    kafka_enabled: true
+  backfill:
+    enabled: true
+    months_back: 24
+    batch_days: 30
+```
+
+**Modify Configuration Workflow**:
+
+1. **Edit YAML file**:
+   ```bash
+   vim configs/services/external-data-collector.yaml
+   ```
+
+2. **Push to Central Hub**:
+   ```bash
+   python scripts/push_config.py external-data-collector --overwrite
+   ```
+
+3. **Restart service**:
+   ```bash
+   docker compose restart suho-external-collector
+   ```
+
+4. **Verify**:
+   ```bash
+   docker logs suho-external-collector | grep "Loaded config from Central Hub"
+   ```
+
+**Disaster Recovery**:
+
+```bash
+# Restore all configs from YAML files
+python scripts/push_all_configs.py --overwrite
+
+# Verify config restored
+python scripts/export_configs.py --service external-data-collector
+```
+
 ## Examples
 
 ### Example 1: Fetch Config from Central Hub

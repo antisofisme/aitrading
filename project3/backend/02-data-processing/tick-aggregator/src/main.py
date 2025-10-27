@@ -29,9 +29,9 @@ DATA PRIORITY (deduplication via ReplacingMergeTree):
     live_aggregated (highest version) > live_gap_filled > historical_aggregated
 """
 import asyncio
-import logging
 import signal
 import sys
+import os
 from datetime import datetime, timezone
 from typing import Dict, Any, Optional
 from pathlib import Path
@@ -40,6 +40,8 @@ from apscheduler.events import EVENT_JOB_MISSED
 
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent))
+# Add shared components to path
+sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
 
 from config import Config
 from aggregator import TickAggregator
@@ -53,13 +55,15 @@ from live_gap_monitor import LiveGapMonitor
 from historical_processor import HistoricalProcessor
 from historical_gap_monitor import HistoricalGapMonitor
 
-# Setup logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s | %(levelname)-8s | %(name)-20s | %(message)s',
-    datefmt='%Y-%m-%d %H:%M:%S'
+# Use shared centralized logging
+from shared.components.logging import setup_service_logger, print_startup_banner, print_shutdown_banner
+
+# Setup centralized logging
+logger = setup_service_logger(
+    service_name='tick-aggregator',
+    log_level=os.getenv('LOG_LEVEL', 'INFO'),
+    log_file='/var/log/tick-aggregator/aggregator.log'
 )
-logger = logging.getLogger(__name__)
 
 
 class TickAggregatorServiceV2:
@@ -96,23 +100,32 @@ class TickAggregatorServiceV2:
         self.start_time = datetime.now(timezone.utc)
         self.is_running = False
 
-        # Symbols to process
-        self.symbols = [
-            'XAU/USD', 'GBP/USD', 'EUR/USD', 'AUD/USD', 'USD/JPY', 'USD/CAD',
-            'AUD/JPY', 'EUR/GBP', 'GBP/JPY', 'EUR/JPY',
-            'NZD/USD', 'USD/CHF', 'NZD/JPY', 'CHF/JPY'
-        ]
+        # Symbols to process (will be loaded from config)
+        self.symbols = []
 
-        logger.info("=" * 80)
-        logger.info("TICK AGGREGATOR SERVICE V2 - 4 PARALLEL COMPONENTS")
-        logger.info("=" * 80)
-        logger.info(f"Instance ID: {self.config.instance_id}")
-        logger.info(f"Symbols: {len(self.symbols)}")
+        print_startup_banner(
+            service_name="TICK AGGREGATOR SERVICE V2",
+            instance_id=self.config.instance_id,
+            config_mode="Central Hub + Environment Variables",
+            extra_info={
+                "Log Level": self.config.log_level,
+                "Timeframes": "7 (5m, 15m, 30m, 1h, 4h, 1d, 1w)",
+                "Components": "4 Parallel Processors"
+            }
+        )
 
     async def start(self):
         """Initialize and start all 4 components"""
         try:
             logger.info("🚀 Starting Tick Aggregator Service V2...")
+
+            # STEP 0: Initialize Central Hub config
+            logger.info("📋 Initializing config from Central Hub...")
+            await self.config.init_async()
+
+            # Load symbols from config
+            self.symbols = self.config.symbols
+            logger.info(f"📊 Loaded {len(self.symbols)} symbols from config: {self.symbols}")
 
             # STEP 1: Initialize shared components
             await self._initialize_shared_components()
@@ -450,7 +463,10 @@ class TickAggregatorServiceV2:
         if self.historical_aggregator:
             self.historical_aggregator.close()
 
-        logger.info("✅ Service stopped")
+        print_shutdown_banner(
+            service_name="TICK AGGREGATOR SERVICE V2",
+            uptime_seconds=(datetime.now(timezone.utc) - self.start_time).total_seconds()
+        )
 
     def handle_signal(self, signum, frame):
         """Handle shutdown signals"""

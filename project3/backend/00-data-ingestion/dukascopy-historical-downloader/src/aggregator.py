@@ -93,7 +93,7 @@ class TickAggregator:
         bar = {
             'symbol': symbol,
             'timeframe': '1m',
-            'timestamp': minute.replace(tzinfo=timezone.utc),
+            'timestamp': minute.replace(tzinfo=timezone.utc).isoformat(),  # ISO format for JSON serialization
             'timestamp_ms': int(minute.timestamp() * 1000),
             'open': prices[0],
             'high': max(prices),

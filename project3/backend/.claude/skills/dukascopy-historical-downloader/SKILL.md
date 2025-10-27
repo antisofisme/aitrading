@@ -119,6 +119,70 @@ ClickHouse.historical_ticks (unlimited retention)
 }
 ```
 
+### Config Management (Infrastructure as Code)
+
+**Source of Truth**: `configs/services/dukascopy-historical.yaml`
+
+All operational configurations are stored as YAML files in Git for disaster recovery:
+
+```yaml
+# configs/services/dukascopy-historical.yaml
+service_name: dukascopy-historical-downloader
+version: "2.0"
+
+operational:
+  download:
+    max_concurrent: 5
+    rate_limit_per_sec: 5
+    retry_attempts: 3
+    chunk_months: 1
+  aggregation:
+    enabled: true
+    timeframe: "1m"
+  schedule:
+    mode: "once"
+    check_interval: 3600
+```
+
+**Modify Configuration Workflow**:
+
+1. **Edit YAML file** (source of truth):
+   ```bash
+   vim configs/services/dukascopy-historical.yaml
+   ```
+
+2. **Push to Central Hub**:
+   ```bash
+   python scripts/push_config.py dukascopy-historical --overwrite
+   ```
+
+3. **Restart service** to apply changes:
+   ```bash
+   docker compose restart suho-dukascopy-historical
+   ```
+
+4. **Verify** config loaded:
+   ```bash
+   docker logs suho-dukascopy-historical | grep "Loaded config from Central Hub"
+   ```
+
+**Disaster Recovery**:
+
+If PostgreSQL is reinstalled and configs are lost:
+
+```bash
+# Restore all configs from YAML files
+python scripts/push_all_configs.py --overwrite
+
+# Verify config restored
+python scripts/export_configs.py --service dukascopy-historical-downloader
+```
+
+**Important**:
+- ✅ **Always edit YAML first** (not database directly)
+- ✅ **Commit changes to Git** before pushing
+- ❌ **NEVER store secrets in YAML** (use .env file)
+
 ## Examples
 
 ### Example 1: Fetch Config from Central Hub

@@ -5,66 +5,82 @@ Real-time forex data collection via WebSocket + REST API
 Integrated with Central Hub for service coordination
 """
 import asyncio
-import logging
 import signal
 import sys
+import os
 from datetime import datetime
 from pathlib import Path
 
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent))
+# Add shared components to path
+sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
 
 from config import Config
 from websocket_client import PolygonWebSocketClient
 from rest_poller import PolygonRESTPoller
 from aggregate_client import PolygonAggregateClient
-from nats_publisher import NATSPublisher
+from shared.components.publishers import NATSKafkaPublisher
+from shared.components.logging import setup_service_logger, print_startup_banner, print_shutdown_banner
 
-# Setup logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s | %(levelname)-8s | %(name)-20s | %(message)s',
-    datefmt='%Y-%m-%d %H:%M:%S'
+# Setup centralized logging
+logger = setup_service_logger(
+    service_name='polygon-live-collector',
+    log_level=os.getenv('LOG_LEVEL', 'INFO'),
+    log_file='/var/log/polygon/live_collector.log'
 )
-logger = logging.getLogger(__name__)
 
 class PolygonLiveCollector:
     def __init__(self):
         self.config = Config()
-        self.publisher: NATSPublisher = None
+        self.publisher: NATSKafkaPublisher = None
         self.websocket_client: PolygonWebSocketClient = None
         self.rest_poller: PolygonRESTPoller = None
         self.aggregate_client: PolygonAggregateClient = None
+        self._config_initialized = False
 
         self.start_time = datetime.now()
         self.is_running = False
 
-        logger.info("=" * 80)
-        logger.info("POLYGON.IO LIVE COLLECTOR")
-        logger.info("=" * 80)
-        logger.info(f"Instance ID: {self.config.instance_id}")
-        logger.info(f"Log Level: {self.config.log_level}")
+        print_startup_banner(
+            service_name="POLYGON.IO LIVE COLLECTOR",
+            instance_id=self.config.instance_id,
+            config_mode="Central Hub + Environment Variables",
+            extra_info={"Log Level": self.config.log_level}
+        )
 
     async def start(self):
         """Start the collector"""
         try:
             logger.info("🚀 Starting Polygon.io Live Collector...")
 
-            # Get NATS config from environment variables
-            nats_config = self.config.nats_config
-            logger.info(f"✅ Configuration loaded from environment variables")
+            # Initialize ConfigClient (Central Hub connection)
+            if not self._config_initialized:
+                await self.config.init_async()
+                self._config_initialized = True
 
-            # Initialize NATS publisher (market data streaming)
-            self.publisher = NATSPublisher(nats_config=nats_config)
+            # Get NATS and Kafka configs from environment variables
+            nats_config = self.config.nats_config
+            kafka_config = self.config.kafka_config
+            logger.info(f"✅ Configuration loaded from Central Hub + Environment Variables")
+
+            # Initialize NATS+Kafka publisher (real-time + archival)
+            self.publisher = NATSKafkaPublisher(
+                nats_config=nats_config,
+                kafka_config=kafka_config
+            )
             await self.publisher.connect()
+            logger.info(f"✅ Publisher initialized | NATS: {nats_config.get('url')} | Kafka: {kafka_config.get('brokers')}")
 
             # Message handlers
             async def handle_tick(tick_data: dict, is_confirmation: bool = False):
                 """Handle quote/tick messages"""
-                await self.publisher.publish(tick_data, is_confirmation)
+                # Publish to ticks.live.{symbol} (NATS) + polygon_live_ticks (Kafka)
+                await self.publisher.publish_tick(tick_data)
 
             async def handle_aggregate(aggregate_data: dict):
                 """Handle OHLCV aggregate messages"""
+                # Publish to bars.{timeframe}.{symbol} (NATS) + polygon_aggregates (Kafka)
                 await self.publisher.publish_aggregate(aggregate_data)
 
             # Initialize WebSocket client for real-time pairs
@@ -150,7 +166,8 @@ class PolygonLiveCollector:
                     f"WS: {ws_stats.get('message_count', 0):,} | "
                     f"REST: {rest_stats.get('poll_count', 0):,} | "
                     f"Agg: {agg_stats.get('aggregate_count', 0):,} | "
-                    f"NATS: {pub_stats.get('nats_publish_count', 0):,}"
+                    f"NATS: {pub_stats.get('nats_count', 0):,} | "
+                    f"Kafka: {pub_stats.get('kafka_count', 0):,}"
                 )
 
             except asyncio.CancelledError:
@@ -173,10 +190,17 @@ class PolygonLiveCollector:
         if self.aggregate_client:
             await self.aggregate_client.close()
 
+        # Get publisher stats before closing
+        stats = None
         if self.publisher:
+            stats = self.publisher.get_stats()
             await self.publisher.close()
 
-        logger.info("✅ Collector stopped")
+        # Print shutdown banner with stats
+        print_shutdown_banner(
+            service_name="POLYGON.IO LIVE COLLECTOR",
+            stats=stats
+        )
 
     def handle_signal(self, signum, frame):
         """Handle shutdown signals"""

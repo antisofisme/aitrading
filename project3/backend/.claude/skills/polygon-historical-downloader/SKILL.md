@@ -124,6 +124,78 @@ ClickHouse.live_aggregates (write gaps)
 POLYGON_API_KEY=your_api_key_here  # NEVER hardcode!
 ```
 
+### Config Management (Infrastructure as Code)
+
+**Source of Truth**: `configs/services/polygon-historical.yaml`
+
+All operational configurations are stored as YAML files in Git for disaster recovery:
+
+```yaml
+# configs/services/polygon-historical.yaml
+service_name: polygon-historical-downloader
+version: "2.0"
+
+operational:
+  symbols:
+    - EURUSD
+    - XAUUSD
+  timeframes:
+    - "5m"
+    - "15m"
+    - "30m"
+    - "1h"
+    - "4h"
+    - "1d"
+    - "1w"
+  check_period_days: 7
+  completeness_threshold_intraday: 1.0
+  completeness_threshold_daily: 0.8
+  batch_size: 150
+  schedule:
+    hourly_check: "0 * * * *"
+    daily_check: "0 1 * * *"
+    weekly_check: "0 2 * * 0"
+  gap_detection:
+    enabled: true
+    max_gap_days: 7
+  download:
+    start_date: "today-7days"
+    end_date: "today"
+    rate_limit_per_sec: 5
+```
+
+**Modify Configuration Workflow**:
+
+1. **Edit YAML file**:
+   ```bash
+   vim configs/services/polygon-historical.yaml
+   ```
+
+2. **Push to Central Hub**:
+   ```bash
+   python scripts/push_config.py polygon-historical --overwrite
+   ```
+
+3. **Restart service**:
+   ```bash
+   docker compose restart suho-polygon-historical
+   ```
+
+4. **Verify**:
+   ```bash
+   docker logs suho-polygon-historical | grep "Loaded config from Central Hub"
+   ```
+
+**Disaster Recovery**:
+
+```bash
+# Restore all configs from YAML files
+python scripts/push_all_configs.py --overwrite
+
+# Verify config restored
+python scripts/export_configs.py --service polygon-historical-downloader
+```
+
 ## Examples
 
 ### Example 1: Fetch Config from Central Hub

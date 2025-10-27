@@ -80,9 +80,9 @@ trading_pairs:
 
 # Download configuration
 download:
-  # Date range (using stable 2024 data for testing)
-  start_date: "2024-01-01"
-  end_date: "2024-01-31"  # Test with Jan 2024 first
+  # Date range (2 years historical data for storage optimization)
+  start_date: "2023-10-01"  # 2 years ago
+  end_date: "2025-10-31"    # Current month end
 
   # Performance
   max_concurrent: 5  # Reduce parallel downloads to avoid network issues

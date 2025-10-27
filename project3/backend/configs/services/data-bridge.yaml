@@ -1,0 +1,115 @@
+# =======================================================================
+# DATA BRIDGE SERVICE - OPERATIONAL CONFIGURATION
+# =======================================================================
+# Purpose: NATS Consumer with Database Routing
+# Version: 2.0.0 (Centralized Config)
+# Last Updated: 2025-10-21
+# =======================================================================
+
+service_name: data-bridge
+version: "2.0"
+
+operational:
+  # NATS Subscription Configuration
+  nats:
+    # NATS Cluster URLs (automatic failover)
+    cluster_urls:
+      - "nats://nats-1:4222"
+      - "nats://nats-2:4222"
+      - "nats://nats-3:4222"
+
+    max_reconnect_attempts: -1  # Infinite reconnection
+    reconnect_time_wait: 2      # seconds
+    ping_interval: 120          # seconds
+
+    # Subscription subjects
+    subscriptions:
+      # Live market data (ticks)
+      - subject: "ticks.*"
+        handler: "tick"
+        queue_group: "data_bridge_ticks"
+
+      # Aggregated candles
+      - subject: "bars.*.*"
+        handler: "candle"
+        queue_group: "data_bridge_candles"
+
+      # External data (economic calendar, FRED, commodities)
+      - subject: "market.external.*"
+        handler: "external"
+        queue_group: "data_bridge_external"
+
+    # Consumer settings
+    consumer:
+      max_pending: 50000  # Max pending messages
+      max_ack_pending: 10000  # Max unacknowledged
+      ack_wait: 30  # seconds
+
+  # Backpressure Control
+  backpressure:
+    max_buffer_size: 50000  # Max 50k messages
+    pause_threshold: 40000  # Pause at 40k (80%)
+    resume_threshold: 20000  # Resume at 20k (40%)
+    check_interval: 5  # seconds
+
+  # Retry Queue Configuration
+  retry_queue:
+    enabled: true
+    max_retries: 3
+    retry_delay: 5  # seconds
+    exponential_backoff: true
+    max_retry_delay: 300  # 5 minutes
+
+    # DLQ (Dead Letter Queue) in PostgreSQL
+    dlq:
+      enabled: true
+      table: "retry_queue_dlq"
+      retention_days: 7
+
+  # ClickHouse Writer Configuration
+  clickhouse:
+    batch_size: 5000  # Batch insert size
+    flush_interval: 10  # seconds
+    max_buffer_size: 20000
+
+    # Retry for failed writes
+    retry_enabled: true
+    retry_attempts: 3
+
+  # TimescaleDB Writer Configuration (via Database Manager)
+  timescaledb:
+    batch_size: 1000  # Smaller batches for real-time
+    flush_interval: 5  # seconds
+    max_buffer_size: 10000
+
+  # External Data Writer Configuration
+  external_data:
+    enabled: true
+    batch_size: 1000
+    flush_interval: 10  # seconds
+
+    # ClickHouse tables
+    tables:
+      economic_calendar: "external_economic_calendar"
+      fred_indicators: "external_fred_indicators"
+      commodity_prices: "external_commodity_prices"
+
+  # Monitoring
+  monitoring:
+    report_interval_seconds: 300  # Report every 5 minutes
+    enable_metrics: true
+    log_performance: true
+
+    # Health check
+    health_check:
+      enabled: true
+      interval: 60  # seconds
+      max_backlog: 30000  # Alert if backlog > 30k
+
+  # Scaling Configuration (for horizontal scaling)
+  scaling:
+    instance_number: 1  # Set via ENV: INSTANCE_NUMBER
+    total_instances: 3  # Total data-bridge instances
+
+    # Consumer distribution (modulo sharding)
+    distribution_strategy: "modulo"  # or "consistent_hash"

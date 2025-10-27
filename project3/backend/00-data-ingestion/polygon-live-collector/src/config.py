@@ -1,13 +1,19 @@
 """
 Configuration loader for Polygon.io Live Collector
-Refactored to use environment variables (Central Hub pattern)
+Centralized config via Central Hub (ConfigClient pattern)
 """
 import os
 import yaml
+import sys
+import asyncio
 import logging
 from pathlib import Path
-from typing import Dict, List, Any
+from typing import Dict, List, Any, Optional
 from dataclasses import dataclass
+
+# Add shared components to path
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../../..')))
+from shared.components.config import ConfigClient
 
 logger = logging.getLogger(__name__)
 
@@ -24,9 +30,8 @@ class PairConfig:
 class Config:
     def __init__(self, config_path: str = "/app/config/pairs.yaml"):
         self.config_path = config_path
-        self._config = self._load_config()
 
-        # Environment variables
+        # Environment variables (SECRETS ONLY!)
         self.polygon_api_key = os.getenv("POLYGON_API_KEY")
         if not self.polygon_api_key:
             raise ValueError("POLYGON_API_KEY environment variable not set")
@@ -34,8 +39,25 @@ class Config:
         self.instance_id = os.getenv("INSTANCE_ID", "polygon-live-collector-1")
         self.log_level = os.getenv("LOG_LEVEL", "INFO")
 
+        # ConfigClient for operational settings from Central Hub
+        self._config_client: Optional[ConfigClient] = None
+        self._operational_config: Dict = {}
+
+        # Safe defaults (fallback if Central Hub unavailable)
+        self._safe_defaults = self._default_config()
+
+        # Legacy YAML config (fallback only)
+        self._yaml_config = self._load_yaml_config()
+
         # Load messaging configs from environment variables
         self._load_env_configs()
+
+        logger.info("=" * 80)
+        logger.info("POLYGON LIVE COLLECTOR - CENTRALIZED CONFIG")
+        logger.info("=" * 80)
+        logger.info(f"Instance ID: {self.instance_id}")
+        logger.info(f"Config Mode: Central Hub + Environment Variables")
+        logger.info("=" * 80)
 
     def _load_env_configs(self):
         """Load NATS and Kafka configs from environment variables"""
@@ -57,14 +79,87 @@ class Config:
         self._kafka_brokers = [b.strip() for b in kafka_brokers.split(',')]
         logger.info(f"✅ Kafka brokers: {self._kafka_brokers}")
 
-    def _load_config(self) -> Dict:
-        """Load YAML configuration"""
+    async def init_async(self):
+        """Initialize ConfigClient connection to Central Hub"""
+        logger.info("📡 Initializing ConfigClient for polygon-live-collector...")
+
+        self._config_client = ConfigClient(
+            service_name="polygon-live-collector",
+            safe_defaults=self._safe_defaults
+        )
+
+        try:
+            await self._config_client.init_async()
+            self._operational_config = await self._config_client.get_config()
+
+            logger.info("✅ ConfigClient initialized successfully")
+            logger.info(f"✅ Loaded config from Central Hub")
+        except Exception as e:
+            logger.warning(f"⚠️  Failed to connect to Central Hub: {e}")
+            logger.warning(f"⚠️  Using safe defaults + YAML config")
+            self._operational_config = self._safe_defaults
+
+    def _default_config(self) -> Dict:
+        """
+        Safe defaults (Central Hub structure)
+
+        Fallback configuration when Central Hub is unavailable
+        """
+        return {
+            'operational': {
+                'websocket': {
+                    'enabled': True,
+                    'subscription_prefix': 'CA',
+                    'reconnect_attempts': 5,
+                    'reconnect_delay': 2
+                },
+                'rest': {
+                    'enabled': True,
+                    'poll_interval': 180,
+                    'timeout': 30
+                },
+                'aggregates': {
+                    'enabled': False,
+                    'subscription_prefix': 'CAS'
+                },
+                'monitoring': {
+                    'enabled': True,
+                    'interval': 60
+                }
+            }
+        }
+
+    def _load_yaml_config(self) -> Dict:
+        """Load YAML configuration (fallback only)"""
         config_file = Path(self.config_path)
+
+        # If config doesn't exist, return empty (not required anymore)
         if not config_file.exists():
-            raise FileNotFoundError(f"Config file not found: {self.config_path}")
+            logger.warning(f"⚠️  YAML config not found: {self.config_path}")
+            return {}
 
         with open(config_file, 'r') as f:
             return yaml.safe_load(f)
+
+    @property
+    def _config(self) -> Dict:
+        """
+        Merged configuration with priority:
+        1. Operational config from Central Hub
+        2. YAML config (fallback)
+        """
+        # Merge YAML into operational config (operational takes precedence)
+        merged = dict(self._yaml_config)
+
+        # Overlay operational config if available
+        if self._operational_config:
+            for key, value in self._operational_config.items():
+                if key in merged and isinstance(merged[key], dict) and isinstance(value, dict):
+                    merged[key].update(value)
+                else:
+                    merged[key] = value
+
+        return merged
 
     @property
     def websocket_trading_pairs(self) -> List[PairConfig]:
@@ -167,27 +262,6 @@ class Config:
     def monitoring_config(self) -> Dict:
         """Get monitoring configuration"""
         return self._config.get('monitoring', {})
-
-    @property
-    def timescaledb_config(self) -> Dict:
-        """
-        Get TimescaleDB configuration
-        Priority: 1. Environment variables, 2. YAML config
-        """
-        yaml_config = self._config.get('timescaledb_config', {})
-
-        return {
-            'host': os.getenv('TIMESCALEDB_HOST', yaml_config.get('host', 'suho-timescaledb')),
-            'port': int(os.getenv('TIMESCALEDB_PORT', yaml_config.get('port', 5432))),
-            'database': os.getenv('TIMESCALEDB_DATABASE', yaml_config.get('database', 'suho_trading')),
-            'user': os.getenv('TIMESCALEDB_USER', yaml_config.get('user', 'suho_service')),
-            'password': os.getenv('TIMESCALEDB_PASSWORD', yaml_config.get('password', '')),
-            'tenant_id': os.getenv('TENANT_ID', yaml_config.get('tenant_id', 'default_tenant')),
-            'pool_min_size': yaml_config.get('pool_min_size', 2),
-            'pool_max_size': yaml_config.get('pool_max_size', 10),
-            'batch_size': yaml_config.get('batch_size', 100),
-            'batch_timeout': yaml_config.get('batch_timeout', 5.0)
-        }
 
     def get_websocket_subscriptions(self) -> List[str]:
         """

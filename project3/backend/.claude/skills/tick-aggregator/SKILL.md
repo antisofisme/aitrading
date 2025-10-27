@@ -131,6 +131,57 @@ tick-aggregator (aggregate ticks → OHLCV)
 }
 ```
 
+### Config Management (Infrastructure as Code)
+
+**Config Priority Hierarchy:**
+1. **Central Hub** (PostgreSQL `service_configs` table) - Runtime operational config
+2. **Local YAML** (`config/aggregator.yaml`) - Fallback when Central Hub unavailable
+3. **Safe Defaults** (hardcoded in `config.py`) - Last resort
+
+**IoC YAML Location:**
+- **Source**: `configs/services/tick-aggregator.yaml` (Git repository)
+- **Deployed**: `/app/config/aggregator.yaml` (inside container)
+
+**Config Modification Workflow:**
+
+```bash
+# 1. Edit YAML config file
+vim configs/services/tick-aggregator.yaml
+
+# 2. Push to Central Hub (stores in PostgreSQL)
+python scripts/push_config.py tick-aggregator --overwrite
+
+# 3. Restart service to pick up new config
+docker compose restart tick-aggregator
+
+# OR use hot-reload API (zero-downtime)
+curl -X POST http://suho-central-hub:7000/api/v1/config/tick-aggregator/reload
+```
+
+**Disaster Recovery:**
+
+If Central Hub PostgreSQL database is lost, configs can be restored from YAML:
+
+```bash
+# Restore all service configs from YAML files
+python scripts/push_config.py tick-aggregator --overwrite
+python scripts/push_config.py data-bridge --overwrite
+python scripts/push_config.py polygon-live-collector --overwrite
+# ... etc for all services
+```
+
+**Config Client Integration:**
+
+The service automatically integrates with Central Hub on startup:
+
+```python
+# In main.py:
+await self.config.init_async()  # Fetch from Central Hub
+
+# Falls back to local YAML if Central Hub unavailable
+self.symbols = self.config.symbols  # Loads from Central Hub > YAML > Defaults
+```
+
 ## Examples
 
 ### Example 1: Fetch Config from Central Hub

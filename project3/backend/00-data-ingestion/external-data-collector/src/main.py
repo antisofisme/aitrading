@@ -5,32 +5,35 @@ Real-time and historical data collection for trading system
 Refactored to use environment variables (Central Hub v2.0 pattern)
 """
 import asyncio
-import logging
 import signal
 import sys
+import os
 from datetime import datetime
 from pathlib import Path
 
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent))
+# Add shared components to path
+sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
 
 from config import Config
 from scrapers.mql5_historical_scraper import MQL5HistoricalScraper
 from scrapers.forexfactory_scraper import ForexFactoryScraper
+from scrapers.tradingview_scraper import TradingViewScraper  # NEW: TradingView API
 from scrapers.fred_economic import FREDEconomicCollector
 from scrapers.coingecko_sentiment import CoinGeckoSentimentCollector
 from scrapers.fear_greed_index import FearGreedIndexCollector
 from scrapers.yahoo_finance_commodity import YahooFinanceCommodityCollector
 from scrapers.market_sessions import MarketSessionsCollector
 from publishers import ExternalDataPublisher
+from shared.components.logging import setup_service_logger, print_startup_banner, print_shutdown_banner
 
-# Setup logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s | %(levelname)-8s | %(name)-20s | %(message)s',
-    datefmt='%Y-%m-%d %H:%M:%S'
+# Setup centralized logging
+logger = setup_service_logger(
+    service_name='external-data-collector',
+    log_level=os.getenv('LOG_LEVEL', 'INFO'),
+    log_file='/var/log/external/data_collector.log'
 )
-logger = logging.getLogger(__name__)
 
 
 class ExternalDataCollector:
@@ -51,11 +54,12 @@ class ExternalDataCollector:
             'last_scrape': None
         }
 
-        logger.info("=" * 80)
-        logger.info("EXTERNAL DATA COLLECTOR")
-        logger.info("=" * 80)
-        logger.info(f"Instance ID: {self.config.instance_id}")
-        logger.info(f"Log Level: {self.config.log_level}")
+        print_startup_banner(
+            service_name="EXTERNAL DATA COLLECTOR",
+            instance_id=self.config.instance_id,
+            config_mode="Central Hub + Environment Variables",
+            extra_info={"Log Level": self.config.log_level}
+        )
 
     async def start(self):
         """Start the collector"""
@@ -122,16 +126,17 @@ class ExternalDataCollector:
                 scraper_name = 'mql5_economic_calendar'
                 logger.info(f"✅ MQL5 Economic Calendar | Parser: BeautifulSoup | DB: {bool(db_conn)}")
 
-            # ForexFactory Economic Calendar (with historical support)
-            elif scraper_config.source == 'forexfactory.com':
+            # TradingView Economic Calendar (API-based, replaces ForexFactory)
+            elif scraper_config.source == 'forexfactory.com' or scraper_config.source == 'tradingview.com':
                 db_conn = self.config.get_db_connection_string()
 
-                scraper = ForexFactoryScraper(
+                # Use TradingView scraper (no Cloudflare, simple HTTP API)
+                scraper = TradingViewScraper(
                     db_connection_string=db_conn,
                     publisher=self.publisher
                 )
-                scraper_name = 'forexfactory_economic_calendar'
-                logger.info(f"✅ ForexFactory Economic Calendar | Stealth: ON | DB: {bool(db_conn)}")
+                scraper_name = 'tradingview_economic_calendar'
+                logger.info(f"✅ TradingView Economic Calendar | API: HTTP | No Browser Needed")
 
             # FRED Economic Indicators
             elif scraper_config.source == 'fred.stlouisfed.org':
@@ -209,16 +214,31 @@ class ExternalDataCollector:
 
         months_back = self.config.backfill_config.get('months_back', 12)
 
-        # Try ForexFactory first (has historical support)
-        if 'forexfactory_economic_calendar' in self.scrapers:
-            scraper_data = self.scrapers['forexfactory_economic_calendar']
+        # Try TradingView first (has historical support, no Cloudflare!)
+        if 'tradingview_economic_calendar' in self.scrapers:
+            scraper_data = self.scrapers['tradingview_economic_calendar']
             scraper = scraper_data['scraper']
 
             try:
-                await scraper.backfill_historical(months_back=months_back)
-                logger.info("✅ ForexFactory backfill completed")
+                # Calculate date range
+                from datetime import date, timedelta
+                end_date = date.today()
+                start_date = end_date - timedelta(days=months_back * 30)
+
+                logger.info(f"🔄 TradingView historical backfill: {start_date} to {end_date}")
+
+                # Run in executor since backfill_historical is sync
+                loop = asyncio.get_event_loop()
+                await loop.run_in_executor(
+                    None,
+                    scraper.backfill_historical,
+                    start_date,
+                    end_date,
+                    30  # chunk_days
+                )
+                logger.info("✅ TradingView backfill completed")
             except Exception as e:
-                logger.error(f"❌ ForexFactory backfill failed: {e}", exc_info=True)
+                logger.error(f"❌ TradingView backfill failed: {e}", exc_info=True)
                 self.metrics['errors'] += 1
 
         # MQL5 backfill (forward-only, no historical support)
@@ -253,11 +273,30 @@ class ExternalDataCollector:
                     self.metrics['events_scraped'] = stats.get('total_events', 0)
                     self.metrics['dates_tracked'] = stats.get('total_dates', 0)
 
-                # ForexFactory scraper uses scrape_week (current week only)
-                elif scraper_name == 'forexfactory_economic_calendar':
-                    from datetime import date
-                    events = await scraper.scrape_week(date.today())
-                    logger.info(f"   📊 Scraped {len(events)} events from current week")
+                # TradingView scraper - scrape upcoming events (14 days)
+                elif scraper_name == 'tradingview_economic_calendar':
+                    from datetime import date, timedelta
+                    from publishers.nats_kafka_publisher import DataType
+
+                    # Scrape upcoming 14 days
+                    today = date.today()
+                    end_date = today + timedelta(days=14)
+
+                    # Run in executor since scrape_date_range is sync
+                    loop = asyncio.get_event_loop()
+                    events = await loop.run_in_executor(
+                        None,
+                        scraper.scrape_date_range,
+                        today,
+                        end_date
+                    )
+
+                    logger.info(f"   📊 Scraped {len(events)} events from TradingView")
+
+                    # Publish events (TradingView doesn't auto-publish)
+                    if self.publisher and events:
+                        await self.publisher.publish_batch(events, DataType.ECONOMIC_CALENDAR)
+                        logger.info(f"   📤 Published {len(events)} events to NATS+Kafka")
 
                 # All other collectors use collect()
                 else:
@@ -338,15 +377,15 @@ class ExternalDataCollector:
             except Exception as e:
                 logger.error(f"⚠️ Failed to close publisher: {e}")
 
-        # Log final statistics
-        logger.info("=" * 80)
-        logger.info("📊 FINAL STATISTICS:")
-        logger.info(f"   Events scraped: {self.metrics['events_scraped']:,}")
-        logger.info(f"   Dates tracked: {self.metrics['dates_tracked']:,}")
-        logger.info(f"   Errors: {self.metrics['errors']}")
-        logger.info("=" * 80)
-
-        logger.info("✅ External Data Collector stopped")
+        # Print shutdown banner with final statistics
+        print_shutdown_banner(
+            service_name="EXTERNAL DATA COLLECTOR",
+            stats={
+                "Events scraped": self.metrics['events_scraped'],
+                "Dates tracked": self.metrics['dates_tracked'],
+                "Errors": self.metrics['errors']
+            }
+        )
 
 
 # Global instance for signal handling

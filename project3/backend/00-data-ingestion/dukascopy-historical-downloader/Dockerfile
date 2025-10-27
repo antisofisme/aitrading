@@ -29,8 +29,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY 00-data-ingestion/dukascopy-historical-downloader/src/ /app/src/
 COPY 00-data-ingestion/dukascopy-historical-downloader/config/ /app/config/
 
-# Copy shared utilities
-COPY 01-core-infrastructure/central-hub/shared/ /app/shared/
+# Copy shared utilities (ConfigClient, etc.)
+COPY shared/ /app/shared/
 
 # Create log directory
 RUN mkdir -p /var/log/dukascopy

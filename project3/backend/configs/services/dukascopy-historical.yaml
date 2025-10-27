@@ -1,0 +1,29 @@
+# Dukascopy Historical Downloader - Operational Config
+# Managed via Infrastructure as Code (IaC)
+# Source of Truth for disaster recovery
+
+service_name: dukascopy-historical-downloader
+version: "2.0"
+
+operational:
+  # Download configuration
+  download:
+    max_concurrent: 5          # Maximum concurrent downloads
+    rate_limit_per_sec: 5      # API rate limit (requests per second)
+    retry_attempts: 3          # Number of retry attempts on failure
+    chunk_months: 1            # Download chunk size in months
+
+  # Aggregation configuration
+  aggregation:
+    enabled: true              # Enable tick aggregation
+    timeframe: "1m"            # Aggregation timeframe
+
+  # Scheduling configuration
+  schedule:
+    mode: "once"               # Modes: once, continuous, scheduled
+    check_interval: 3600       # Check interval in seconds (1 hour)
+
+# Notes:
+# - Environment variables (NATS_URL, KAFKA_BROKERS) are defined in docker-compose.yml
+# - Secrets (API keys, passwords) NEVER stored here - use .env file
+# - Trading pairs defined in /app/config/pairs.yaml (service-specific)

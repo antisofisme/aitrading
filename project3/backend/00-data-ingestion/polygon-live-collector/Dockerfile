@@ -26,11 +26,14 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY 00-data-ingestion/polygon-live-collector/src/ ./src/
 COPY 00-data-ingestion/polygon-live-collector/config/ ./config/
 
+# Copy shared utilities (ConfigClient, NATSKafkaPublisher, etc.)
+COPY shared/ ./shared/
+
 # Create logs directory
 RUN mkdir -p /var/log/polygon-live-collector
 
 # Set Python path
-ENV PYTHONPATH=/app/src
+ENV PYTHONPATH=/app
 ENV PYTHONUNBUFFERED=1
 
 # Health check

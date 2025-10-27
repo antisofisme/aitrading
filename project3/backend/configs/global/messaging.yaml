@@ -1,0 +1,69 @@
+# Global Messaging Configuration
+# Shared by all services for NATS + Kafka
+# Managed via Infrastructure as Code (IaC)
+
+version: "2.0"
+
+# NATS Configuration
+nats:
+  # Cluster mode (high availability)
+  cluster:
+    enabled: true
+    nodes:
+      - nats://nats-1:4222
+      - nats://nats-2:4222
+      - nats://nats-3:4222
+
+  # Connection settings
+  connection:
+    max_reconnect_attempts: -1           # Infinite reconnects
+    reconnect_time_wait: 2               # Seconds between reconnects
+    ping_interval: 120                   # Ping every 2 minutes
+    timeout: 10                          # Connection timeout
+
+  # Subject patterns (for reference)
+  subjects:
+    ticks_live: "ticks.live.{symbol}"
+    ticks_historical: "ticks.historical.{symbol}"
+    bars: "bars.{timeframe}.{symbol}"
+    external: "market.external.{type}"
+    features: "features.{symbol}"
+    signals: "signals.{symbol}"
+
+# Kafka Configuration
+kafka:
+  # Broker cluster
+  brokers:
+    - suho-kafka:9092
+
+  # Producer settings
+  producer:
+    compression_type: lz4                # LZ4 compression for space efficiency
+    acks: 1                              # Wait for leader acknowledgment
+    retries: 3
+    batch_size: 16384                    # 16KB batches
+    linger_ms: 10                        # Wait 10ms to batch messages
+    max_in_flight_requests: 5
+
+  # Consumer settings
+  consumer:
+    auto_offset_reset: earliest          # Start from beginning on new group
+    enable_auto_commit: true
+    auto_commit_interval_ms: 5000
+    session_timeout_ms: 30000
+    max_poll_records: 500
+
+  # Topic naming patterns (for reference)
+  topics:
+    live_ticks: "polygon_live_ticks"
+    historical_ticks: "dukascopy_historical_ticks"
+    aggregates: "polygon_aggregates"
+    external_data: "external_data"
+    features: "calculated_features"
+    predictions: "ml_predictions"
+
+# Notes:
+# - NATS for low-latency streaming (ephemeral)
+# - Kafka for persistent archival and replay
+# - All services use dual NATS+Kafka publishing
+# - Environment variables override these defaults (docker-compose.yml)

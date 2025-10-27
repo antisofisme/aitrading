@@ -5,7 +5,6 @@ Downloads historical forex data and publishes to NATS/Kafka
 Refactored to use environment variables (Central Hub v2.0 pattern)
 """
 import asyncio
-import logging
 import sys
 import os
 from pathlib import Path
@@ -15,19 +14,20 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from config import Config
 from downloader import PolygonHistoricalDownloader
-from publisher import MessagePublisher
 from period_tracker import PeriodTracker
 
 # Add shared components to path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../../..')))
 from shared.components.utils.gap_fill_verifier import GapFillVerifier
+from shared.components.publishers import NATSKafkaPublisher
+from shared.components.logging import setup_service_logger, print_startup_banner, print_shutdown_banner
 
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s | %(levelname)-8s | %(name)-20s | %(message)s',
-    datefmt='%Y-%m-%d %H:%M:%S'
+# Setup centralized logging
+logger = setup_service_logger(
+    service_name='polygon-historical-downloader',
+    log_level=os.getenv('LOG_LEVEL', 'INFO'),
+    log_file='/var/log/polygon/historical_downloader.log'
 )
-logger = logging.getLogger(__name__)
 
 class PolygonHistoricalService:
     def __init__(self):
@@ -55,11 +55,12 @@ class PolygonHistoricalService:
             "errors": 0
         }
 
-        logger.info("=" * 80)
-        logger.info("POLYGON.IO HISTORICAL DOWNLOADER + GAP VERIFICATION")
-        logger.info("=" * 80)
-        logger.info(f"Instance ID: {self.config.instance_id}")
-        logger.info(f"Log Level: {self.config.log_level}")
+        print_startup_banner(
+            service_name="POLYGON.IO HISTORICAL DOWNLOADER",
+            instance_id=self.config.instance_id,
+            config_mode="Central Hub + Environment Variables",
+            extra_info={"Log Level": self.config.log_level}
+        )
 
     async def init_async(self):
         """Initialize async components (ConfigClient, downloader)"""
@@ -91,10 +92,10 @@ class PolygonHistoricalService:
         logger.info(f"✅ NATS: {nats_url}")
         logger.info(f"✅ Kafka: {kafka_brokers}")
 
-        # Initialize publisher with config
-        self.publisher = MessagePublisher(
-            nats_url=nats_url,
-            kafka_brokers=kafka_brokers
+        # Initialize publisher with shared component
+        self.publisher = NATSKafkaPublisher(
+            nats_config=nats_config,
+            kafka_config=kafka_config
         )
 
         download_cfg = self.config.download_config
@@ -441,12 +442,14 @@ class PolygonHistoricalService:
                             }
                             aggregates.append(aggregate)
 
-                        # Publish in batches
+                        # Publish in batches (using shared publisher)
                         batch_size = 100
 
                         for i in range(0, len(aggregates), batch_size):
                             batch = aggregates[i:i+batch_size]
-                            await self.publisher.publish_batch(batch)
+                            # Publish each aggregate individually (shared publisher pattern)
+                            for agg in batch:
+                                await self.publisher.publish_aggregate(agg)
                             total_published += len(batch)
 
                             # Log progress every 10K bars
@@ -525,7 +528,8 @@ class PolygonHistoricalService:
                                 await asyncio.sleep(10)  # Wait longer
                                 for i in range(0, len(aggregates), batch_size):
                                     batch = aggregates[i:i+batch_size]
-                                    await self.publisher.publish_batch(batch)
+                                    for agg in batch:
+                                        await self.publisher.publish_aggregate(agg)
 
                                 logger.info(f"♻️  Re-published {len(aggregates)} bars for {pair.symbol}")
                             else:
@@ -566,7 +570,7 @@ class PolygonHistoricalService:
             logger.info("=" * 80)
 
         finally:
-            await self.publisher.disconnect()
+            await self.publisher.close()
 
         logger.info("✅ Initial download complete")
 
@@ -643,7 +647,8 @@ class PolygonHistoricalService:
             batch_size = 100
             for i in range(0, len(aggregates), batch_size):
                 batch = aggregates[i:i+batch_size]
-                await self.publisher.publish_batch(batch)
+                for agg in batch:
+                    await self.publisher.publish_aggregate(agg)
 
             # 3. Wait for data to propagate through pipeline
             logger.info("⏳ Waiting 30s for data to propagate through pipeline...")
@@ -789,9 +794,9 @@ class PolygonHistoricalService:
             kafka_brokers = ','.join(kafka_config['brokers'])
 
             # Reinitialize publisher
-            self.publisher = MessagePublisher(
-                nats_url=nats_url,
-                kafka_brokers=kafka_brokers
+            self.publisher = NATSKafkaPublisher(
+                nats_config=nats_config,
+                kafka_config=kafka_config
             )
             await self.publisher.connect()
 
@@ -928,7 +933,7 @@ class PolygonHistoricalService:
                 logger.warning(f"⚠️  {len(failed_gaps)} gaps failed verification, retrying...")
                 await self.retry_failed_verifications(failed_gaps, max_retry_attempts=2)
 
-            await self.publisher.disconnect()
+            await self.publisher.close()
 
             if total_gaps_filled > 0:
                 logger.info(f"✅ Gap filling complete: {total_gaps_filled} gaps filled")
@@ -978,15 +983,14 @@ class PolygonHistoricalService:
                             nats_url = nats_config['url']
                             kafka_brokers = ','.join(kafka_config['brokers'])
 
-                            self.publisher = MessagePublisher(nats_url, kafka_brokers)
+                            self.publisher = NATSKafkaPublisher(nats_config, kafka_config)
                             await self.publisher.connect()
 
-                        flushed = await self.publisher.flush_buffer()
+                        # Note: Shared publisher uses dual NATS+Kafka for reliability,
+                        # no disk buffer needed. Data persists in Kafka automatically.
+                        logger.info("✅ Publisher maintains dual NATS+Kafka for reliability")
 
-                        if flushed > 0:
-                            logger.info(f"♻️ Flushed {flushed} buffered messages")
-
-                        await self.publisher.disconnect()
+                        await self.publisher.close()
                         self.publisher = None
 
                         last_buffer_flush = current_time
@@ -1013,15 +1017,16 @@ class PolygonHistoricalService:
         except Exception as e:
             logger.error(f"❌ Fatal error: {e}", exc_info=True)
         finally:
-            # Show final statistics
-            logger.info("=" * 80)
-            logger.info("📊 FINAL STATISTICS:")
-            logger.info(f"   Downloaded: {self.stats['total_downloaded']:,} bars")
-            logger.info(f"   Published: {self.stats['total_published']:,} messages")
-            logger.info(f"   Gaps filled: {self.stats['gaps_filled']}")
-            logger.info(f"   Errors: {self.stats['errors']}")
-            logger.info("=" * 80)
-            logger.info("✅ Historical downloader stopped")
+            # Show final statistics with shared banner
+            print_shutdown_banner(
+                service_name="POLYGON.IO HISTORICAL DOWNLOADER",
+                stats={
+                    "Downloaded": f"{self.stats['total_downloaded']:,} bars",
+                    "Published": f"{self.stats['total_published']:,} messages",
+                    "Gaps filled": self.stats['gaps_filled'],
+                    "Errors": self.stats['errors']
+                }
+            )
 
 async def main():
     service = PolygonHistoricalService()

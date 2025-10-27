@@ -1,0 +1,83 @@
+# Global Database Configuration
+# Shared connection parameters for all services
+# Managed via Infrastructure as Code (IaC)
+
+version: "2.0"
+
+# PostgreSQL (Operational Data)
+postgresql:
+  host: suho-postgresql
+  port: 5432
+  database: suho_trading
+
+  # Connection pool settings
+  pool:
+    min_size: 2
+    max_size: 10
+    timeout: 30
+    command_timeout: 60
+
+  # Tables and schemas
+  schemas:
+    public: suho_trading                 # Main trading data
+
+  # Table purposes (for reference)
+  tables:
+    market_ticks: "Real-time tick data from Polygon Live"
+    historical_ticks: "Historical ticks from Dukascopy"
+    external_economic_calendar: "Economic events (TradingView)"
+    external_fred_indicators: "FRED economic indicators"
+    external_commodity_prices: "Yahoo Finance commodity prices"
+    service_registry: "Central Hub service registry"
+    config_store: "Central Hub operational configs"
+
+# ClickHouse (Analytics & Time-Series)
+clickhouse:
+  host: suho-clickhouse
+  port: 9000
+  database: suho_analytics
+
+  # Connection settings
+  connection:
+    timeout: 30
+    compression: true
+    secure: false
+
+  # Tables and purposes (for reference)
+  tables:
+    historical_ticks: "Dukascopy historical ticks (read-only archive)"
+    live_aggregates: "Polygon live OHLCV bars (7 timeframes)"
+    calculated_features: "Engineered features (72+ indicators)"
+    external_economic_calendar: "Economic calendar events"
+    external_fred_indicators: "FRED macro indicators"
+    external_commodity_prices: "Commodity price snapshots"
+
+  # MergeTree settings
+  merge_tree:
+    index_granularity: 8192
+    parts_to_delay_insert: 150
+    parts_to_throw_insert: 300
+
+# TimescaleDB (High-Frequency Time-Series)
+timescaledb:
+  # Same PostgreSQL connection as above
+  # Using TimescaleDB hypertables
+
+  # Hypertables
+  hypertables:
+    market_ticks:
+      chunk_time_interval: "1 day"
+      compression_enabled: true
+      compression_after: "7 days"
+
+    calculated_features:
+      chunk_time_interval: "7 days"
+      compression_enabled: true
+      compression_after: "30 days"
+
+# Notes:
+# - Secrets (passwords) NEVER stored here - use .env file
+# - Environment variables override these defaults (docker-compose.yml)
+# - PostgreSQL: Operational data + Central Hub configs
+# - ClickHouse: High-performance analytics (OLAP)
+# - TimescaleDB: High-frequency time-series (OLTP)

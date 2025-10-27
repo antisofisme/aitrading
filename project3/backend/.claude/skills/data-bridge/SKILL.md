@@ -158,6 +158,57 @@ data-bridge
 }
 ```
 
+### Config Management (Infrastructure as Code)
+
+**Config Priority Hierarchy:**
+1. **Central Hub** (PostgreSQL `service_configs` table) - Runtime operational config
+2. **Local YAML** (`config/bridge.yaml`) - Fallback when Central Hub unavailable
+3. **Safe Defaults** (hardcoded in `config.py`) - Last resort
+
+**IoC YAML Location:**
+- **Source**: `configs/services/data-bridge.yaml` (Git repository)
+- **Deployed**: `/app/config/bridge.yaml` (inside container)
+
+**Config Modification Workflow:**
+
+```bash
+# 1. Edit YAML config file
+vim configs/services/data-bridge.yaml
+
+# 2. Push to Central Hub (stores in PostgreSQL)
+python scripts/push_config.py data-bridge --overwrite
+
+# 3. Restart service to pick up new config
+docker compose restart data-bridge
+
+# OR use hot-reload API (zero-downtime)
+curl -X POST http://suho-central-hub:7000/api/v1/config/data-bridge/reload
+```
+
+**Disaster Recovery:**
+
+If Central Hub PostgreSQL database is lost, configs can be restored from YAML:
+
+```bash
+# Restore all service configs from YAML files
+python scripts/push_config.py data-bridge --overwrite
+python scripts/push_config.py tick-aggregator --overwrite
+python scripts/push_config.py polygon-live-collector --overwrite
+# ... etc for all services
+```
+
+**Config Client Integration:**
+
+The service automatically integrates with Central Hub on startup:
+
+```python
+# In main.py:
+await self.config.init_async()  # Fetch from Central Hub
+
+# Falls back to local YAML if Central Hub unavailable
+backpressure = self.config.backpressure_config  # Loads from Central Hub > YAML > Defaults
+```
+
 ## Examples
 
 ### Example 1: Fetch Config from Central Hub

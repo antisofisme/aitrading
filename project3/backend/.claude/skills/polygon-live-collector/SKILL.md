@@ -109,6 +109,67 @@ polygon-live-collector (normalize/validate)
 POLYGON_API_KEY=your_api_key_here  # NEVER hardcode!
 ```
 
+### Config Management (Infrastructure as Code)
+
+**Source of Truth**: `configs/services/polygon-live.yaml`
+
+All operational configurations are stored as YAML files in Git for disaster recovery:
+
+```yaml
+# configs/services/polygon-live.yaml
+service_name: polygon-live-collector
+version: "2.0"
+
+operational:
+  websocket:
+    enabled: true
+    subscription_prefix: "CA"
+    reconnect_attempts: 5
+    reconnect_delay: 2
+  rest:
+    enabled: true
+    poll_interval: 180
+    timeout: 30
+  aggregates:
+    enabled: false
+    subscription_prefix: "CAS"
+  monitoring:
+    enabled: true
+    interval: 60
+```
+
+**Modify Configuration Workflow**:
+
+1. **Edit YAML file**:
+   ```bash
+   vim configs/services/polygon-live.yaml
+   ```
+
+2. **Push to Central Hub**:
+   ```bash
+   python scripts/push_config.py polygon-live --overwrite
+   ```
+
+3. **Restart service**:
+   ```bash
+   docker compose restart suho-polygon-live
+   ```
+
+4. **Verify**:
+   ```bash
+   docker logs suho-polygon-live | grep "Loaded config from Central Hub"
+   ```
+
+**Disaster Recovery**:
+
+```bash
+# Restore all configs from YAML files
+python scripts/push_all_configs.py --overwrite
+
+# Verify config restored
+python scripts/export_configs.py --service polygon-live-collector
+```
+
 ## Examples
 
 ### Example 1: Fetch Config from Central Hub

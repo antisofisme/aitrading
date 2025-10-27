@@ -307,8 +307,13 @@ for gap in gaps:
 
 **Storage**:
 ```
-MQL5 Scraper → External Collector → ClickHouse.external_economic_calendar
+TradingView API (HTTP) → External Collector → ClickHouse.external_economic_calendar
 ```
+
+**Notes**:
+- **TradingView**: Supports **historical backfill** (24 months = 2 years)
+- **No Cloudflare**: Simple HTTP API, no browser needed
+- **Scraping Method**: HTTP GET requests dengan BeautifulSoup parsing
 
 **Database**: ClickHouse
 **Table**: `external_economic_calendar`

@@ -156,21 +156,43 @@ class ForexFactoryScraper:
             """)
 
             # Random delay before navigation (human-like)
-            await asyncio.sleep(random.uniform(1, 3))
+            await asyncio.sleep(random.uniform(2, 4))
 
-            # Navigate with realistic timeout (optimized for historical data)
-            await page.goto(url, wait_until='domcontentloaded', timeout=90000)
+            # Navigate with networkidle for full JavaScript loading
+            await page.goto(url, wait_until='networkidle', timeout=90000)
 
-            # Wait for calendar table
+            # Additional wait for dynamic content
+            await asyncio.sleep(random.uniform(3, 5))
+
+            # Wait for calendar table with multiple strategies
+            calendar_loaded = False
             try:
-                await page.wait_for_selector('table.calendar__table', timeout=10000)
-                print("   ✅ Calendar table loaded")
+                # Try primary selector
+                await page.wait_for_selector('table.calendar__table', timeout=15000)
+                calendar_loaded = True
+                print("   ✅ Calendar table loaded (primary selector)")
             except:
-                print("   ⚠️  Calendar table not found (may be blocked)")
+                # Try alternative selectors
+                try:
+                    await page.wait_for_selector('table[class*="calendar"]', timeout=5000)
+                    calendar_loaded = True
+                    print("   ✅ Calendar table loaded (alternative selector)")
+                except:
+                    # Try waiting for any table with calendar class
+                    try:
+                        await page.wait_for_selector('.calendar__row', timeout=5000)
+                        calendar_loaded = True
+                        print("   ✅ Calendar rows loaded")
+                    except:
+                        print("   ⚠️  Calendar table not found - will try parsing anyway")
 
             # Random scroll (human-like behavior)
             await page.evaluate('window.scrollTo(0, document.body.scrollHeight / 2)')
-            await asyncio.sleep(random.uniform(0.5, 1.5))
+            await asyncio.sleep(random.uniform(1, 2))
+
+            # Scroll back to top
+            await page.evaluate('window.scrollTo(0, 0)')
+            await asyncio.sleep(random.uniform(0.5, 1))
 
             # Get HTML
             html = await page.content()
@@ -202,6 +224,31 @@ class ForexFactoryScraper:
         # Find all calendar rows
         rows = soup.find_all('tr', class_='calendar__row')
         print(f"🔍 Found {len(rows)} event rows in HTML")
+
+        # Debug: If no rows found, try alternative selectors
+        if len(rows) == 0:
+            print("   🔍 Trying alternative row selectors...")
+
+            # Try without double underscore
+            rows = soup.find_all('tr', class_='calendar-row')
+            if rows:
+                print(f"   ✅ Found {len(rows)} rows with 'calendar-row' class")
+
+            # Try any tr with calendar in class name
+            if not rows:
+                rows = soup.find_all('tr', class_=lambda x: x and 'calendar' in x)
+                if rows:
+                    print(f"   ✅ Found {len(rows)} rows with 'calendar' in class")
+
+            # Save HTML for debugging if still no rows
+            if not rows:
+                debug_file = f"/app/data/debug_{week_start.isoformat()}.html"
+                try:
+                    with open(debug_file, 'w', encoding='utf-8') as f:
+                        f.write(html)
+                    print(f"   💾 Saved HTML to {debug_file} for debugging")
+                except Exception as e:
+                    print(f"   ⚠️  Could not save debug HTML: {e}")
 
         events = []
         current_date = week_start
@@ -323,6 +370,9 @@ class ForexFactoryScraper:
         """
         Scrape ForexFactory for a specific week
 
+        Each week gets a FRESH browser session to bypass Cloudflare bot detection.
+        This makes every request appear as "first time" to avoid challenge pages.
+
         Args:
             target_date: Any date within the target week
 
@@ -331,26 +381,44 @@ class ForexFactoryScraper:
         """
         print(f"📅 Scraping week of {target_date.isoformat()}")
 
-        # Fetch HTML
-        html = await self.fetch_week(target_date)
+        # Initialize FRESH browser session for this week (bypass Cloudflare)
+        await self.init_browser()
+        print("   🔄 Fresh browser session created")
 
-        if not html:
-            print("   ❌ No HTML retrieved")
-            return []
+        try:
+            # Fetch HTML
+            html = await self.fetch_week(target_date)
 
-        # Parse events
-        events = self.parse_html(html, target_date)
+            if not html:
+                print("   ❌ No HTML retrieved")
+                return []
 
-        # Publish to NATS/Kafka if publisher available
-        if self.publisher and events:
-            print(f"   📤 Publishing {len(events)} events to NATS+Kafka...")
-            await self.publisher.publish_batch(events, DataType.ECONOMIC_CALENDAR)
+            # Parse events
+            events = self.parse_html(html, target_date)
 
-        return events
+            # Publish to NATS/Kafka if publisher available
+            if self.publisher and events:
+                print(f"   📤 Publishing {len(events)} events to NATS+Kafka...")
+                await self.publisher.publish_batch(events, DataType.ECONOMIC_CALENDAR)
+
+            return events
+
+        finally:
+            # ALWAYS close browser after this week (critical for Cloudflare bypass)
+            await self.close_browser()
+            print("   ✅ Browser session closed (ready for next week)")
+
+            # Human-like delay between sessions (2-5 seconds)
+            delay = random.uniform(2, 5)
+            print(f"   ⏳ Cooling down {delay:.1f}s before next session...")
+            await asyncio.sleep(delay)
 
     async def backfill_historical(self, months_back: int = 120):
         """
         Backfill ForexFactory historical data (week by week)
+
+        Each week uses a FRESH browser session to bypass Cloudflare detection.
+        Delays are handled automatically by scrape_week().
 
         Args:
             months_back: Number of months to backfill (default 120 = 10 years)
@@ -373,9 +441,11 @@ class ForexFactoryScraper:
             current += timedelta(days=7)
 
         print(f"Total weeks: {len(week_dates)}")
+        print(f"Strategy: Fresh browser session per week (Cloudflare bypass)")
         print()
 
         total_events = 0
+        successful_weeks = 0
 
         for i, week_date in enumerate(week_dates, 1):
             print(f"Week {i}/{len(week_dates)}: {week_date.isoformat()}")
@@ -384,17 +454,20 @@ class ForexFactoryScraper:
                 events = await self.scrape_week(week_date)
                 total_events += len(events)
 
-                # Random delay between weeks (2-5 seconds, human-like)
-                delay = random.uniform(2, 5)
-                print(f"   ⏳ Waiting {delay:.1f}s before next week...\n")
-                await asyncio.sleep(delay)
+                if len(events) > 0:
+                    successful_weeks += 1
+                    print(f"   📊 Week success! {len(events)} events | Total: {total_events:,}\n")
+                else:
+                    print(f"   ⚠️  Week returned 0 events\n")
 
             except Exception as e:
                 print(f"   ❌ Error scraping week: {e}\n")
                 continue
 
         print("=" * 80)
-        print(f"✅ Backfill completed! Total events: {total_events}")
+        print(f"✅ Backfill completed!")
+        print(f"   Total events: {total_events:,}")
+        print(f"   Successful weeks: {successful_weeks}/{len(week_dates)} ({successful_weeks/len(week_dates)*100:.1f}%)")
         print("=" * 80)
 
 

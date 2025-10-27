@@ -20,8 +20,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY 02-data-processing/data-bridge/src/ ./src/
 COPY 02-data-processing/data-bridge/config/ ./config/
 
-# Copy Central Hub shared components
-COPY 01-core-infrastructure/central-hub/shared/ ./shared/
+# Copy shared utilities (ConfigClient, logging, publishers, etc.)
+COPY shared/ ./shared/
+
+# Copy Central Hub shared components (database manager)
+COPY 01-core-infrastructure/central-hub/shared/ ./central-hub/shared/
 
 # Create logs directory
 RUN mkdir -p /app/logs

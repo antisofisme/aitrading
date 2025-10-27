@@ -14,8 +14,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY 02-data-processing/tick-aggregator/config/ /app/config/
 COPY 02-data-processing/tick-aggregator/src/ /app/src/
 
-# Copy shared schemas
-COPY 01-core-infrastructure/central-hub/shared/ /app/shared/
+# Copy shared utilities (ConfigClient, logging, publishers, etc.)
+COPY shared/ /app/shared/
+
+# Copy Central Hub shared schemas
+COPY 01-core-infrastructure/central-hub/shared/ /app/central-hub/shared/
 
 # Copy healthcheck script
 COPY 02-data-processing/tick-aggregator/healthcheck.sh /app/healthcheck.sh

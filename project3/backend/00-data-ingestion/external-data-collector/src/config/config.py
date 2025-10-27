@@ -58,7 +58,7 @@ class Config:
 
         # API Keys from environment (SECRETS!)
         self.fred_api_key = os.getenv("FRED_API_KEY", "")
-        # Note: Economic calendar (MQL5) no longer needs API key - uses BeautifulSoup HTML parser
+        # Note: Economic calendar (TradingView) no longer needs API key - uses HTTP API
 
         # ConfigClient for operational settings from Central Hub
         self._config_client: Optional[ConfigClient] = None
@@ -158,7 +158,7 @@ class Config:
         Safe defaults (Central Hub structure)
 
         Only 3 external sources as per table_database_input.md:
-        1. Economic Calendar (MQL5) ⭐⭐⭐⭐⭐
+        1. Economic Calendar (TradingView) ⭐⭐⭐⭐⭐ - supports historical backfill
         2. FRED Indicators ⭐⭐⭐⭐⭐
         3. Commodity Prices ⭐⭐⭐⭐
 
@@ -171,7 +171,7 @@ class Config:
             'operational': {
                 'economic_calendar': {
                     'enabled': True,
-                    'source': 'mql5.com',
+                    'source': 'tradingview.com',  # TradingView API - supports historical backfill
                     'priority': 1,
                     'scrape_interval': 3600,  # 1 hour
                     'lookforward_days': 30,
@@ -179,7 +179,7 @@ class Config:
                     'metadata': {
                         'data_type': 'economic_calendar',
                         'update_mode': 'incremental',
-                        'parser': 'regex'
+                        'parser': 'http_api'
                     }
                 },
                 'fred_indicators': {
@@ -224,9 +224,9 @@ class Config:
                     'kafka_enabled': True  # Keep Kafka for archival
                 },
                 'backfill': {
-                    'enabled': False,
-                    'months_back': 1,
-                    'batch_days': 7
+                    'enabled': True,   # Enable historical backfill
+                    'months_back': 24,  # 2 years (storage optimization)
+                    'batch_days': 30  # 30 days per chunk for faster processing
                 }
             }
         }
@@ -239,7 +239,7 @@ class Config:
 
         # Map Central Hub config to ScraperConfig objects
         scraper_mappings = {
-            'economic_calendar': ('mql5.com', 'mql5_economic_calendar'),
+            'economic_calendar': ('tradingview.com', 'tradingview_economic_calendar'),
             'fred_indicators': ('fred.stlouisfed.org', 'fred_economic'),
             'commodity_prices': ('finance.yahoo.com', 'yahoo_finance_commodity'),
             'crypto_sentiment': ('coingecko.com', 'coingecko_sentiment'),

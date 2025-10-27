@@ -1,0 +1,37 @@
+# Polygon.io Live Collector - Operational Config
+# Managed via Infrastructure as Code (IaC)
+# Source of Truth for disaster recovery
+
+service_name: polygon-live-collector
+version: "2.0"
+
+operational:
+  # WebSocket configuration
+  websocket:
+    enabled: true
+    subscription_prefix: "CA"            # CA = Crypto Aggregates (Forex quotes)
+    reconnect_attempts: 5
+    reconnect_delay: 2                   # Seconds between reconnect attempts
+
+  # REST polling configuration (for confirmation pairs)
+  rest:
+    enabled: true
+    poll_interval: 180                   # Poll every 3 minutes
+    timeout: 30                          # Request timeout in seconds
+
+  # OHLCV Aggregates (WebSocket)
+  aggregates:
+    enabled: false                       # Disabled by default (use tick-aggregator instead)
+    subscription_prefix: "CAS"           # CAS = Crypto Aggregate Seconds
+
+  # Monitoring configuration
+  monitoring:
+    enabled: true
+    interval: 60                         # Heartbeat interval in seconds
+
+# Notes:
+# - Environment variables (NATS_URL, KAFKA_BROKERS) in docker-compose.yml
+# - POLYGON_API_KEY stored in .env (secret)
+# - Trading pairs defined in /app/config/pairs.yaml (service-specific)
+# - WebSocket subscriptions: CA.C:EURUSD (Quotes)
+# - Aggregate subscriptions: CAS.C:EURUSD (Per-second bars)

@@ -19,7 +19,7 @@ services:
       - TS_TUNE_NUM_CPUS=4
     volumes:
       - postgresql_data:/home/postgres/pgdata/data
-      - ./01-core-infrastructure/central-hub/base/config/database/init-scripts:/docker-entrypoint-initdb.d
+      - ./database/init/postgresql:/docker-entrypoint-initdb.d  # Auto-create tables on first startup
     command:
       - postgres
       - -c
@@ -58,6 +58,7 @@ services:
     volumes:
       - clickhouse_data:/var/lib/clickhouse
       - clickhouse_logs:/var/log/clickhouse-server
+      - ./database/init/clickhouse:/docker-entrypoint-initdb.d  # Auto-create tables on first startup
     ulimits:
       nofile:
         soft: 262144
@@ -739,6 +740,7 @@ services:
       - KAFKA_BROKERS=suho-kafka:9092
     volumes:
       - ./02-data-processing/data-bridge/config:/app/config:ro
+      - ./shared:/app/shared:ro  # Project root shared (logging, config, publishers)
       - ./01-core-infrastructure/central-hub/shared:/app/central-hub/shared:ro  # Access to Database Manager
       - data_bridge_logs:/app/logs
     networks:
@@ -805,7 +807,8 @@ services:
       - PYTHONUNBUFFERED=1
     volumes:
       - ./02-data-processing/tick-aggregator/config:/app/config:ro
-      - ./01-core-infrastructure/central-hub/shared:/app/shared:ro
+      - ./shared:/app/shared:ro  # Project root shared (logging, config, publishers)
+      - ./01-core-infrastructure/central-hub/shared:/app/central-hub/shared:ro  # Central Hub shared (database manager)
       - tick_aggregator_logs:/app/logs
     networks:
       - suho-trading-network

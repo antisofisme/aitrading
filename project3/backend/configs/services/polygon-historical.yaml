@@ -1,0 +1,50 @@
+# Polygon.io Historical Downloader - Operational Config
+# Managed via Infrastructure as Code (IaC)
+# Source of Truth for disaster recovery
+
+service_name: polygon-historical-downloader
+version: "2.0"
+
+operational:
+  # Symbol configuration
+  symbols:
+    - EURUSD
+    - XAUUSD
+
+  # Timeframe configuration
+  timeframes:
+    - "5m"
+    - "15m"
+    - "30m"
+    - "1h"
+    - "4h"
+    - "1d"
+    - "1w"
+
+  # Gap detection settings
+  check_period_days: 7
+  completeness_threshold_intraday: 1.0   # 100% completeness for intraday
+  completeness_threshold_daily: 0.8      # 80% completeness for daily
+  batch_size: 150                        # Bars per batch
+
+  # Schedule configuration (cron format)
+  schedule:
+    hourly_check: "0 * * * *"            # Every hour
+    daily_check: "0 1 * * *"             # 1 AM daily
+    weekly_check: "0 2 * * 0"            # 2 AM Sunday
+
+  # Gap detection
+  gap_detection:
+    enabled: true
+    max_gap_days: 7                      # Maximum gap size to fill
+
+  # Download configuration
+  download:
+    start_date: "today-7days"            # Default: last 7 days
+    end_date: "today"
+    rate_limit_per_sec: 5                # API rate limit
+
+# Notes:
+# - Environment variables (NATS_URL, KAFKA_BROKERS, CLICKHOUSE_*) in docker-compose.yml
+# - POLYGON_API_KEY stored in .env (secret)
+# - ClickHouse used for gap detection (live_aggregates table)

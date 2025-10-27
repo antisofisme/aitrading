@@ -1,0 +1,186 @@
+# =======================================================================
+# TICK AGGREGATOR SERVICE - OPERATIONAL CONFIGURATION
+# =======================================================================
+# Purpose: Aggregate tick data from TimescaleDB into OHLCV candles
+# Version: 2.0.0 (Centralized Config)
+# Last Updated: 2025-10-21
+# =======================================================================
+
+service_name: tick-aggregator
+version: "2.0"
+
+operational:
+  # Aggregation Configuration
+  aggregation:
+    # Technical Indicators Configuration
+    technical_indicators:
+      indicators:
+        sma:
+          enabled: true
+          periods: [7, 14, 21, 50, 200]
+
+        ema:
+          enabled: true
+          periods: [7, 14, 21, 50, 200]
+
+        rsi:
+          enabled: true
+          period: 14
+
+        macd:
+          enabled: true
+          fast_period: 12
+          slow_period: 26
+          signal_period: 9
+
+        bollinger:
+          enabled: true
+          period: 20
+          std_dev: 2.0
+
+        atr:
+          enabled: true
+          period: 14
+
+        adx:
+          enabled: true
+          period: 14
+
+        stochastic:
+          enabled: true
+          k_period: 14
+          d_period: 3
+          smooth_k: 3
+
+        cci:
+          enabled: true
+          period: 20
+
+        mfi:
+          enabled: true
+          period: 14
+
+        obv:
+          enabled: true
+
+        adl:
+          enabled: true
+
+        vwap:
+          enabled: true
+
+    # Timeframes to aggregate
+    # CRITICAL: Enhanced lookback windows to catch late-arriving ticks
+    # Buffer Strategy: interval + 2x buffer for robustness
+    timeframes:
+      - name: "5m"
+        interval_minutes: 5
+        cron: "*/5 * * * *"  # Every 5 minutes
+        lookback_minutes: 15  # 5 + 10min buffer
+
+      - name: "15m"
+        interval_minutes: 15
+        cron: "*/15 * * * *"  # Every 15 minutes
+        lookback_minutes: 30  # 15 + 15min buffer
+
+      - name: "30m"
+        interval_minutes: 30
+        cron: "*/30 * * * *"  # Every 30 minutes
+        lookback_minutes: 50  # 30 + 20min buffer
+
+      - name: "1h"
+        interval_minutes: 60
+        cron: "0 * * * *"  # Every hour at :00
+        lookback_minutes: 90  # 60 + 30min buffer
+
+      - name: "4h"
+        interval_minutes: 240
+        cron: "0 */4 * * *"  # Every 4 hours
+        lookback_minutes: 300  # 240 + 60min buffer
+
+      - name: "1d"
+        interval_minutes: 1440
+        cron: "0 0 * * *"  # Daily at 00:00 UTC
+        lookback_minutes: 1500  # 1440 + 60min buffer
+
+      - name: "1w"
+        interval_minutes: 10080
+        cron: "0 0 * * 1"  # Weekly on Monday 00:00 UTC
+        lookback_minutes: 10200  # 10080 + 120min buffer
+
+    # Batch configuration
+    batch_size: 10000  # Ticks per query
+    max_symbols_per_batch: 10  # Process N symbols in parallel
+
+  # Symbols to process
+  symbols:
+    - "EURUSD"
+    - "GBPUSD"
+    - "USDJPY"
+    - "AUDUSD"
+    - "USDCAD"
+    - "NZDUSD"
+    - "USDCHF"
+    - "EURGBP"
+    - "EURJPY"
+    - "GBPJPY"
+    - "AUDJPY"
+    - "NZDJPY"
+    - "XAUUSD"
+    - "XAGUSD"
+
+  # NATS Configuration (cluster support)
+  nats:
+    # NATS Cluster URLs (automatic failover)
+    cluster_urls:
+      - "nats://nats-1:4222"
+      - "nats://nats-2:4222"
+      - "nats://nats-3:4222"
+
+    max_reconnect_attempts: -1  # Infinite reconnection
+    reconnect_time_wait: 2      # seconds
+    ping_interval: 120          # seconds
+
+    subjects:
+      aggregates: "bars.{symbol}.{timeframe}"  # e.g., bars.EURUSD.5m
+
+  # Kafka Configuration
+  kafka:
+    brokers:
+      - "suho-kafka:9092"
+    topics:
+      aggregate_archive: "aggregate_archive"
+    compression_type: "lz4"
+
+  # Monitoring
+  monitoring:
+    report_interval_seconds: 300  # Report every 5 minutes
+    enable_metrics: true
+    log_performance: true
+
+  # State Management
+  state:
+    persist_state: true
+    state_file: "/tmp/aggregator_state.json"
+
+  # Processor Schedules (for 4-component architecture)
+  processors:
+    live_processor:
+      enabled: true
+      cron: "*/1 * * * *"  # Every 1 minute
+      lookback_hours: 24
+
+    live_gap_monitor:
+      enabled: true
+      cron: "*/5 * * * *"  # Every 5 minutes
+      scan_days: 7
+
+    historical_processor:
+      enabled: true
+      cron: "0 */6 * * *"  # Every 6 hours
+      batch_days: 30
+
+    historical_gap_monitor:
+      enabled: true
+      cron: "0 2 * * *"  # Daily at 02:00 UTC
+      scan_days: 365

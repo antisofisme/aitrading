@@ -1,0 +1,92 @@
+# External Data Collector - Operational Config
+# Managed via Infrastructure as Code (IaC)
+# Source of Truth for disaster recovery
+
+service_name: external-data-collector
+version: "2.0"
+
+operational:
+  # Economic Calendar (TradingView API)
+  economic_calendar:
+    enabled: true
+    source: "tradingview.com"
+    priority: 1
+    scrape_interval: 3600                # 1 hour
+    lookforward_days: 30
+    impact_levels:
+      - high
+      - medium
+    metadata:
+      data_type: economic_calendar
+      update_mode: incremental
+      parser: http_api
+
+  # FRED Economic Indicators
+  fred_indicators:
+    enabled: true
+    source: "fred.stlouisfed.org"
+    priority: 2
+    scrape_interval: 14400               # 4 hours
+    indicators:
+      - GDP
+      - UNRATE
+      - CPIAUCSL
+      - DFF
+      - DGS10
+      - DEXUSEU
+      - DEXJPUS
+    metadata:
+      data_type: fred_economic
+
+  # Commodity Prices (Yahoo Finance)
+  commodity_prices:
+    enabled: true
+    source: "finance.yahoo.com"
+    priority: 5
+    scrape_interval: 1800                # 30 minutes
+    cache_ttl_minutes: 15
+    symbols:
+      - "GC=F"                           # Gold Futures
+      - "CL=F"                           # Crude Oil Futures
+      - "SI=F"                           # Silver Futures
+      - "HG=F"                           # Copper Futures
+      - "NG=F"                           # Natural Gas Futures
+    metadata:
+      data_type: commodity_prices
+
+  # ARCHIVED: Crypto Sentiment
+  crypto_sentiment:
+    enabled: false
+    reason: "ARCHIVED - Not relevant for forex/gold pairs"
+
+  # ARCHIVED: Fear & Greed Index
+  fear_greed_index:
+    enabled: false
+    reason: "ARCHIVED - Subjective, low consistency"
+
+  # ARCHIVED: Market Sessions
+  market_sessions:
+    enabled: false
+    reason: "MOVED TO CALCULATED FEATURES - Pure calculation from UTC time"
+
+  # Storage configuration
+  storage:
+    type: "json"                         # Storage type: json, postgresql
+    json_path: "/app/data"
+
+  # Messaging configuration
+  messaging:
+    nats_enabled: true                   # Enable NATS for real-time publishing
+    kafka_enabled: true                  # Keep Kafka for archival
+
+  # Historical backfill configuration
+  backfill:
+    enabled: true                        # Enable historical backfill
+    months_back: 24                      # 2 years (storage optimization)
+    batch_days: 30                       # 30 days per chunk for faster processing
+
+# Notes:
+# - Environment variables (NATS_URL, KAFKA_BROKERS, DB_*) in docker-compose.yml
+# - FRED_API_KEY stored in .env (secret)
+# - TradingView API: No API key needed (HTTP API)
+# - Only 3 active sources: Economic Calendar, FRED, Commodity Prices

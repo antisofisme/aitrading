@@ -4,7 +4,6 @@ Downloads historical tick data from Dukascopy, aggregates to 1m bars, and publis
 Refactored to use environment variables (Central Hub v2.0 pattern)
 """
 import asyncio
-import logging
 import sys
 from datetime import datetime, timedelta
 from typing import List, Dict
@@ -15,21 +14,22 @@ sys.path.insert(0, '/app/src')
 from config import Config
 from downloader import DukascopyDownloader
 from decoder import DukascopyDecoder
-from publisher import NATSPublisher
 from gap_detector import GapDetector
 from period_tracker import PeriodTracker
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s [%(levelname)s] %(name)s: %(message)s',
-    handlers=[
-        logging.StreamHandler(sys.stdout),
-        logging.FileHandler('/var/log/dukascopy/downloader.log')
-    ]
-)
+# Use shared components
+import os
+import sys
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../../..')))
+from shared.components.publishers import NATSKafkaPublisher
+from shared.components.logging import setup_service_logger, print_startup_banner, print_shutdown_banner
 
-logger = logging.getLogger(__name__)
+# Setup centralized logging
+logger = setup_service_logger(
+    service_name='dukascopy-historical-downloader',
+    log_level=os.getenv('LOG_LEVEL', 'INFO'),
+    log_file='/var/log/dukascopy/downloader.log'
+)
 
 
 class DukascopyHistoricalDownloader:
@@ -52,7 +52,7 @@ class DukascopyHistoricalDownloader:
         # Components
         self.downloader = DukascopyDownloader(max_concurrent=10, rate_limit_per_sec=10)
         self.decoder = DukascopyDecoder()
-        self.publisher: NATSPublisher = None
+        self.publisher: NATSKafkaPublisher = None
         self.gap_detector: GapDetector = None
         self.period_tracker = PeriodTracker(storage_path="/data/period_tracker.json")
 
@@ -66,19 +66,29 @@ class DukascopyHistoricalDownloader:
 
     async def initialize(self):
         """Initialize all components"""
-        logger.info("=" * 80)
-        logger.info("Dukascopy Historical Downloader - Starting")
-        logger.info("=" * 80)
-        logger.info(f"Instance ID: {self.config.instance_id}")
-        logger.info(f"Log Level: {self.config.log_level}")
+        print_startup_banner(
+            service_name="DUKASCOPY HISTORICAL DOWNLOADER",
+            instance_id=self.config.instance_id,
+            config_mode="Central Hub + Environment Variables",
+            extra_info={"Log Level": self.config.log_level}
+        )
+
+        # Initialize ConfigClient (Central Hub connection)
+        await self.config.init_async()
+        logger.info(f"✅ Configuration loaded from Central Hub + Environment Variables")
 
         # Initialize downloader
         await self.downloader.connect()
 
-        # Initialize NATS publisher
+        # Initialize NATS+Kafka publisher (shared component)
         nats_config = self.config.nats_config
-        self.publisher = NATSPublisher(nats_config)
+        kafka_config = self.config.kafka_config
+        self.publisher = NATSKafkaPublisher(
+            nats_config=nats_config,
+            kafka_config=kafka_config
+        )
         await self.publisher.connect()
+        logger.info(f"✅ Publisher initialized | NATS: {nats_config.get('url')} | Kafka: {kafka_config.get('brokers')}")
 
         # Initialize gap detector
         clickhouse_config = self.config.clickhouse_config
@@ -129,8 +139,14 @@ class DukascopyHistoricalDownloader:
                 )
 
                 if ticks:
-                    # Publish raw ticks to NATS (batch 1000 at a time)
-                    await self.publisher.publish_batch(ticks, batch_size=1000)
+                    # Publish raw ticks to NATS+Kafka (batch 1000 at a time)
+                    for i in range(0, len(ticks), 1000):
+                        batch = ticks[i:i+1000]
+                        for tick in batch:
+                            await self.publisher.publish_tick(tick)
+                        # Small delay between batches
+                        if i + 1000 < len(ticks):
+                            await asyncio.sleep(0.01)
                     total_ticks += len(ticks)
 
                     # Mark as downloaded
@@ -278,16 +294,16 @@ class DukascopyHistoricalDownloader:
         if self.gap_detector:
             self.gap_detector.close()
 
-        # Log final statistics
-        logger.info("=" * 80)
-        logger.info("📊 FINAL STATISTICS:")
-        logger.info(f"   Ticks downloaded: {self.stats['total_ticks_downloaded']:,}")
-        logger.info(f"   Ticks published: {self.stats['total_ticks_published']:,}")
-        logger.info(f"   Dates processed: {self.stats['dates_processed']:,}")
-        logger.info(f"   Errors: {self.stats['errors']}")
-        logger.info("=" * 80)
-
-        logger.info("✅ Cleanup complete")
+        # Log final statistics with shared banner
+        print_shutdown_banner(
+            service_name="DUKASCOPY HISTORICAL DOWNLOADER",
+            stats={
+                "Ticks downloaded": self.stats['total_ticks_downloaded'],
+                "Ticks published": self.stats['total_ticks_published'],
+                "Dates processed": self.stats['dates_processed'],
+                "Errors": self.stats['errors']
+            }
+        )
 
 
 async def main():
