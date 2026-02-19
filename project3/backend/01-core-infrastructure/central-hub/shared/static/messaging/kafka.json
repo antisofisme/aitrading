@@ -1,4 +1,5 @@
 {
+  "_deprecated": "Migrated to NATS JetStream. This file kept as compliance topic reference only.",
   "connection": {
     "bootstrap_servers": ["suho-kafka:9092"],
     "external_bootstrap_servers": ["suho-kafka:9092"],

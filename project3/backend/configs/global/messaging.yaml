@@ -1,10 +1,10 @@
 # Global Messaging Configuration
-# Shared by all services for NATS + Kafka
+# Shared by all services - NATS + JetStream
 # Managed via Infrastructure as Code (IaC)
 
-version: "2.0"
+version: "3.0"
 
-# NATS Configuration
+# NATS Configuration (primary messaging + JetStream archive)
 nats:
   # Cluster mode (high availability)
   cluster:
@@ -30,40 +30,14 @@ nats:
     features: "features.{symbol}"
     signals: "signals.{symbol}"
 
-# Kafka Configuration
-kafka:
-  # Broker cluster
-  brokers:
-    - suho-kafka:9092
-
-  # Producer settings
-  producer:
-    compression_type: lz4                # LZ4 compression for space efficiency
-    acks: 1                              # Wait for leader acknowledgment
-    retries: 3
-    batch_size: 16384                    # 16KB batches
-    linger_ms: 10                        # Wait 10ms to batch messages
-    max_in_flight_requests: 5
-
-  # Consumer settings
-  consumer:
-    auto_offset_reset: earliest          # Start from beginning on new group
-    enable_auto_commit: true
-    auto_commit_interval_ms: 5000
-    session_timeout_ms: 30000
-    max_poll_records: 500
-
-  # Topic naming patterns (for reference)
-  topics:
-    live_ticks: "polygon_live_ticks"
-    historical_ticks: "dukascopy_historical_ticks"
-    aggregates: "polygon_aggregates"
-    external_data: "external_data"
-    features: "calculated_features"
-    predictions: "ml_predictions"
+  # JetStream archive streams (replace Kafka topics)
+  jetstream:
+    tick_archive: "tick_archive_stream"
+    aggregate_archive: "aggregate_archive_stream"
+    external_data: "external_data_stream"
 
 # Notes:
-# - NATS for low-latency streaming (ephemeral)
-# - Kafka for persistent archival and replay
-# - All services use dual NATS+Kafka publishing
+# - NATS for low-latency real-time streaming
+# - JetStream for persistent archival and replay (replaces Kafka)
+# - All services use NATS-only publishing
 # - Environment variables override these defaults (docker-compose.yml)

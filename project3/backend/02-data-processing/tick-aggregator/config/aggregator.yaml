@@ -150,14 +150,6 @@ nats:
   subjects:
     aggregates: "bars.{symbol}.{timeframe}"  # e.g., bars.EURUSD.5m
 
-# Kafka Configuration (will be fetched from Central Hub)
-kafka:
-  brokers:
-    - "suho-kafka:9092"
-  topics:
-    aggregate_archive: "aggregate_archive"
-  compression_type: "lz4"
-
 # Monitoring
 monitoring:
   report_interval_seconds: 300  # Report every 5 minutes

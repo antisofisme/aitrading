@@ -226,34 +226,15 @@ class BidirectionalRouter extends EventEmitter {
             ];
         }
 
-        const kafkaBrokers = this.config?.transfer?.kafka_brokers ?
-            (typeof this.config.transfer.kafka_brokers === 'string'
-                ? this.config.transfer.kafka_brokers.split(',')
-                : this.config.transfer.kafka_brokers)
-            : (process.env.KAFKA_BROKERS
-                ? (process.env.KAFKA_BROKERS.includes(',')
-                    ? process.env.KAFKA_BROKERS.split(',')
-                    : [process.env.KAFKA_BROKERS])
-                : ['suho-kafka:9092']);
-
         console.log(`[ROUTER] Using NATS servers:`, natsServers);
-        console.log(`[ROUTER] Using Kafka brokers:`, kafkaBrokers);
 
-        // Initialize NATS+Kafka transport with cluster support
+        // Initialize NATS transport with cluster support
         this.natsKafkaClient = new NATSKafkaClient({
             nats: {
                 servers: natsServers,
                 reconnectTimeWait: parseInt(process.env.NATS_RECONNECT_TIME_WAIT) || 250,
                 maxReconnectAttempts: parseInt(process.env.NATS_MAX_RECONNECT_ATTEMPTS) || -1,
                 pingInterval: parseInt(process.env.NATS_PING_INTERVAL) || 30000
-            },
-            kafka: {
-                clientId: process.env.KAFKA_CLIENT_ID || 'api-gateway',
-                brokers: kafkaBrokers,
-                retry: {
-                    initialRetryTime: parseInt(process.env.KAFKA_RETRY_INITIAL_TIME) || 100,
-                    retries: parseInt(process.env.KAFKA_RETRY_ATTEMPTS) || 8
-                }
             }
         });
 
@@ -703,10 +684,6 @@ class BidirectionalRouter extends EventEmitter {
                 await this.sendViaWebSocket(message, instance, metadata);
                 break;
 
-            case 'kafka':
-                await this.sendViaKafka(message, instance, metadata);
-                break;
-
             case 'nats':
                 await this.sendViaNATS(message, instance, metadata);
                 break;
@@ -760,55 +737,6 @@ class BidirectionalRouter extends EventEmitter {
     }
 
     /**
-     * Send message via Kafka (backup transport for high volume)
-     * @param {string} topic - Kafka topic
-     * @param {Object} payload - Message payload (binary data + metadata)
-     */
-    async sendViaKafka(topic, payload) {
-        try {
-            // Use real Kafka client with proper metadata
-            const metadata = {
-                userId: payload.metadata?.userId,
-                partition: this.getKafkaPartition(payload.metadata?.userId)
-            };
-
-            await this.natsKafkaClient.publishViaKafka(topic, payload, metadata);
-            console.log(`[ROUTER] Kafka publish to topic: ${topic}`);
-
-        } catch (error) {
-            console.error('[ROUTER] Kafka publish failed:', error);
-            // Fallback: emit event for backup handler
-            this.emit('kafka_publish_failed', {
-                topic,
-                partition: this.getKafkaPartition(payload.metadata?.userId),
-                key: payload.metadata?.userId,
-                value: payload,
-                error: error.message,
-                timestamp: Date.now()
-            });
-            throw error;
-        }
-    }
-
-    /**
-     * Get Kafka partition for user (consistent partitioning)
-     * @param {string} userId - User identifier
-     * @returns {number} Partition number
-     */
-    getKafkaPartition(userId) {
-        // Simple hash-based partitioning for consistent user routing
-        if (!userId) return 0;
-
-        let hash = 0;
-        for (let i = 0; i < userId.length; i++) {
-            hash = ((hash << 5) - hash + userId.charCodeAt(i)) & 0xffffffff;
-        }
-
-        // Assume 3 partitions for data-bridge topic
-        return Math.abs(hash) % 3;
-    }
-
-    /**
      * Send Suho Binary data to Data Bridge (no conversion)
      * High volume: NATS+Kafka, Low volume: HTTP
      * @param {Object} binaryMessage - Suho Binary message (RAW - no conversion)
@@ -825,16 +753,16 @@ class BidirectionalRouter extends EventEmitter {
             const isHighVolume = outputRoute.transport.high_volume.includes(messageType);
 
             if (isHighVolume) {
-                // High volume data → NATS+Kafka
+                // High volume data -> NATS
                 await this.sendToDataBridgeMessageQueue(binaryMessage, metadata);
             } else {
-                // Low volume data → HTTP
+                // Low volume data -> HTTP
                 await this.sendToDataBridgeHTTP(binaryMessage, metadata);
             }
 
             // Update metrics
             this.updateRoutingMetrics('api-gateway', 'data-bridge',
-                isHighVolume ? 'nats-kafka-passthrough' : 'http-passthrough');
+                isHighVolume ? 'nats-passthrough' : 'http-passthrough');
 
         } catch (error) {
             console.error('[ROUTER] Error sending to Data Bridge:', error);
@@ -843,8 +771,7 @@ class BidirectionalRouter extends EventEmitter {
     }
 
     /**
-     * Send high volume binary data via NATS+Kafka HYBRID
-     * Both transports run simultaneously for different purposes
+     * Send high volume binary data via NATS
      * @param {Object} binaryMessage - Raw Suho Binary message
      * @param {Object} metadata - Message metadata
      */
@@ -858,7 +785,6 @@ class BidirectionalRouter extends EventEmitter {
         };
 
         try {
-            // Use the real hybrid client for simultaneous NATS+Kafka
             const result = await this.natsKafkaClient.publishHybrid(
                 'data-bridge.binary-input',
                 'data-bridge-binary-input',
@@ -867,14 +793,13 @@ class BidirectionalRouter extends EventEmitter {
             );
 
             if (result.success) {
-                console.log('[ROUTER] High volume binary data sent via HYBRID (NATS+Kafka) to Data Bridge');
+                console.log('[ROUTER] High volume binary data sent via NATS to Data Bridge');
             } else {
-                console.warn('[ROUTER] Hybrid transport had partial failures:', result.results);
+                console.warn('[ROUTER] NATS transport had failures:', result.results);
             }
 
         } catch (error) {
-            console.error('[ROUTER] Hybrid transport error (some may succeed):', error);
-            // Don't throw - allow partial success
+            console.error('[ROUTER] NATS transport error:', error);
         }
     }
 

@@ -18,8 +18,6 @@ python-arango==7.8.0         # ArangoDB graph database
 
 # Message transport systems
 nats-py==2.6.0
-confluent-kafka==2.3.0
-aiokafka==0.10.0             # For Kafka health checks
 grpcio==1.60.0
 grpcio-tools==1.60.0
 protobuf==4.25.1

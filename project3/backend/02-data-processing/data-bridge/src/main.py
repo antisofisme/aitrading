@@ -92,7 +92,6 @@ class DataBridge:
 
         # Backpressure control
         self.nats_paused = False
-        self.kafka_paused = False
         self.backpressure_active_count = 0
         self.last_pause_time = None
         self.last_resume_time = None
@@ -532,7 +531,7 @@ class DataBridge:
             current_size = clickhouse_buffer_size + external_buffer_size
 
             # Check if we need to pause (buffer exceeds PAUSE_THRESHOLD)
-            if current_size > PAUSE_THRESHOLD and not (self.nats_paused and self.kafka_paused):
+            if current_size > PAUSE_THRESHOLD and not self.nats_paused:
                 logger.warning(
                     f"⚠️  BACKPRESSURE ACTIVE: Buffer high ({current_size:,}/{MAX_BUFFER_SIZE:,}), "
                     f"pausing data ingestion (CH: {clickhouse_buffer_size:,}, Ext: {external_buffer_size:,})"
@@ -544,18 +543,12 @@ class DataBridge:
                     self.nats_paused = True
                     logger.info("⏸️  NATS subscriber paused")
 
-                # Pause Kafka subscriber (if active)
-                if self.kafka_subscriber and hasattr(self, 'kafka_subscriber') and not self.kafka_paused:
-                    await self.kafka_subscriber.pause()
-                    self.kafka_paused = True
-                    logger.info("⏸️  Kafka subscriber paused")
-
                 # Update metrics
                 self.backpressure_active_count += 1
                 self.last_pause_time = datetime.utcnow()
 
             # Check if we can resume (buffer drops below RESUME_THRESHOLD)
-            elif current_size < RESUME_THRESHOLD and (self.nats_paused or self.kafka_paused):
+            elif current_size < RESUME_THRESHOLD and self.nats_paused:
                 logger.info(
                     f"✅ BACKPRESSURE RELEASED: Buffer normal ({current_size:,}/{MAX_BUFFER_SIZE:,}), "
                     f"resuming data ingestion (CH: {clickhouse_buffer_size:,}, Ext: {external_buffer_size:,})"
@@ -566,12 +559,6 @@ class DataBridge:
                     await self.nats_subscriber.resume()
                     self.nats_paused = False
                     logger.info("▶️  NATS subscriber resumed")
-
-                # Resume Kafka subscriber (if active)
-                if self.kafka_subscriber and hasattr(self, 'kafka_subscriber') and self.kafka_paused:
-                    await self.kafka_subscriber.resume()
-                    self.kafka_paused = False
-                    logger.info("▶️  Kafka subscriber resumed")
 
                 # Update metrics
                 self.last_resume_time = datetime.utcnow()
@@ -626,9 +613,8 @@ class DataBridge:
 
                 # Add backpressure metrics
                 metrics['backpressure'] = {
-                    'active': self.nats_paused or self.kafka_paused,
+                    'active': self.nats_paused,
                     'nats_paused': self.nats_paused,
-                    'kafka_paused': self.kafka_paused,
                     'current_buffer': len(self.clickhouse_writer.aggregate_buffer) if self.clickhouse_writer else 0,
                     'pause_threshold': PAUSE_THRESHOLD,
                     'resume_threshold': RESUME_THRESHOLD,
@@ -686,14 +672,11 @@ class DataBridge:
         self.is_running = False
 
         # Step 0: Resume subscribers if paused (important for graceful shutdown)
-        if self.nats_paused or self.kafka_paused:
+        if self.nats_paused:
             logger.info("▶️  Resuming paused subscribers before shutdown...")
             if self.nats_subscriber and self.nats_paused:
                 await self.nats_subscriber.resume()
                 self.nats_paused = False
-            if self.kafka_subscriber and hasattr(self, 'kafka_subscriber') and self.kafka_paused:
-                await self.kafka_subscriber.resume()
-                self.kafka_paused = False
 
         # Step 1: Stop retry queue worker (will flush remaining to DLQ)
         if self.retry_queue:

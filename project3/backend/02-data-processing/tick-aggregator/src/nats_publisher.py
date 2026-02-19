@@ -25,9 +25,8 @@ class AggregatePublisher:
     """
     Publishes aggregated OHLCV data to NATS with circuit breaker
 
-    Hybrid Architecture:
-    - NATS: Market data (ticks, aggregates) ← THIS SERVICE
-    - Kafka: User events only
+    Architecture:
+    - NATS: Market data (ticks, aggregates) + JetStream archive
 
     Flow:
     Aggregator → NATS → Data Bridge → ClickHouse
@@ -51,8 +50,8 @@ class AggregatePublisher:
     def __init__(
         self,
         nats_config: Dict[str, Any],
-        kafka_config: Dict[str, Any] = None,
-        db_config: Dict[str, Any] = None
+        db_config: Dict[str, Any] = None,
+        kafka_config: Dict[str, Any] = None
     ):
         self.nats_config = nats_config
         self.db_config = db_config

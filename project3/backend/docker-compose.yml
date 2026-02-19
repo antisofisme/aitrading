@@ -259,66 +259,6 @@ services:
       - "com.suho.type=message-broker"
       - "com.suho.node=nats-3"
 
-  # Zookeeper for Kafka coordination
-  zookeeper:
-    image: confluentinc/cp-zookeeper:7.7.0
-    container_name: suho-zookeeper
-    restart: unless-stopped
-    environment:
-      ZOOKEEPER_CLIENT_PORT: 2181
-      ZOOKEEPER_TICK_TIME: 2000
-    volumes:
-      - zookeeper_data:/var/lib/zookeeper/data
-      - zookeeper_logs:/var/lib/zookeeper/log
-    networks:
-      - suho-trading-network
-    healthcheck:
-      test: ["CMD", "bash", "-c", "echo ruok | nc localhost 2181"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
-    labels:
-      - "com.suho.service=zookeeper"
-
-  # Kafka for durable message streaming
-  kafka:
-    image: confluentinc/cp-kafka:7.7.0
-    container_name: suho-kafka
-    restart: unless-stopped
-    ports:
-      - "9092:9092"
-      - "9101:9101"
-    depends_on:
-      zookeeper:
-        condition: service_healthy
-    environment:
-      KAFKA_BROKER_ID: 1
-      KAFKA_ZOOKEEPER_CONNECT: suho-zookeeper:2181
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://suho-kafka:9092
-      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092
-      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
-      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
-      KAFKA_NUM_PARTITIONS: 6
-      KAFKA_DEFAULT_REPLICATION_FACTOR: 1
-      KAFKA_LOG_RETENTION_MS: 604800000  # 7 days (CRITICAL: Extended for ClickHouse recovery)
-      KAFKA_LOG_SEGMENT_BYTES: 104857600  # 100MB
-    volumes:
-      - kafka_data:/var/lib/kafka/data
-    networks:
-      - suho-trading-network
-    healthcheck:
-      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 || exit 1"]
-      interval: 15s
-      timeout: 10s
-      retries: 5
-      start_period: 30s
-    labels:
-      - "com.suho.service=kafka"
-      - "com.suho.type=message-broker"
-
   # ================================
   # APPLICATION SERVICES
   # ================================
@@ -350,7 +290,6 @@ services:
       - DATABASE_URL=${DATABASE_URL}
       - CACHE_URL=${CACHE_URL}
       - NATS_URL=${NATS_URL}
-      - KAFKA_BROKERS=${KAFKA_BROKERS}
 
       # === NATS CLUSTER CONNECTION DETAILS ===
       - NATS_CLUSTER_URLS=nats://nats-1:4222,nats://nats-2:4222,nats://nats-3:4222
@@ -400,8 +339,6 @@ services:
         condition: service_healthy
       nats-3:
         condition: service_healthy
-      kafka:
-        condition: service_healthy
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:7000/health').read()"]
       interval: 10s
@@ -435,7 +372,6 @@ services:
 
       # Messaging (environment variables pattern)
       - NATS_URL=nats://nats-1:4222,nats://nats-2:4222,nats://nats-3:4222
-      - KAFKA_BROKERS=suho-kafka:9092
 
       # Python
       - PYTHONUNBUFFERED=1
@@ -451,8 +387,6 @@ services:
         condition: service_healthy
       nats-3:
         condition: service_healthy
-      kafka:
-        condition: service_healthy
     healthcheck:
       test: ["CMD", "python3", "/app/src/healthcheck.py"]
       interval: 30s
@@ -463,7 +397,7 @@ services:
       - "com.suho.service=polygon-live-collector"
       - "com.suho.type=data-collector"
 
-  # Polygon Historical Downloader - Downloads historical data → NATS/Kafka
+  # Polygon Historical Downloader - Downloads historical data → NATS
   polygon-historical-downloader:
     build:
       context: .
@@ -485,7 +419,6 @@ services:
 
       # Messaging (environment variables pattern)
       - NATS_URL=nats://nats-1:4222,nats://nats-2:4222,nats://nats-3:4222
-      - KAFKA_BROKERS=suho-kafka:9092
 
       # ClickHouse (for gap detection and verification)
       - CLICKHOUSE_HOST=suho-clickhouse
@@ -514,8 +447,6 @@ services:
       nats-2:
         condition: service_healthy
       nats-3:
-        condition: service_healthy
-      kafka:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
@@ -653,12 +584,11 @@ services:
 
       # Messaging (environment variables pattern)
       - NATS_URL=nats://nats-1:4222,nats://nats-2:4222,nats://nats-3:4222
-      - KAFKA_BROKERS=suho-kafka:9092
 
       # Proxy settings for WARP (bypass IP blocking for ForexFactory)
       - HTTP_PROXY=socks5://suho-warp:1080
       - HTTPS_PROXY=socks5://suho-warp:1080
-      - NO_PROXY=suho-clickhouse,suho-postgresql,nats-1,nats-2,nats-3,suho-kafka
+      - NO_PROXY=suho-clickhouse,suho-postgresql,nats-1,nats-2,nats-3
 
       # Python
       - PYTHONUNBUFFERED=1
@@ -679,8 +609,6 @@ services:
         condition: service_healthy
       postgresql:
         condition: service_healthy
-      kafka:
-        condition: service_healthy
     healthcheck:
       test: ["CMD", "python3", "-c", "import sys; sys.exit(0)"]
       interval: 30s
@@ -695,7 +623,7 @@ services:
   # DATA PROCESSING SERVICES
   # ===================================
 
-  # Data Bridge - NATS+Kafka → Database Manager → TimescaleDB + DragonflyDB
+  # Data Bridge - NATS → Database Manager → TimescaleDB + DragonflyDB
   data-bridge:
     build:
       context: .  # Root context for SDK access
@@ -707,7 +635,6 @@ services:
     # Docker will auto-generate unique names and hostnames: backend-data-bridge-1, backend-data-bridge-2, backend-data-bridge-3
     restart: unless-stopped
     environment:
-      - KAFKA_GROUP_ID=data-bridge-group  # Same group for load balancing across instances
       # INSTANCE_ID auto-detected from container hostname
       - INSTANCE_NUMBER=${REPLICA_NUMBER:-1}  # For metrics tracking
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
@@ -735,9 +662,6 @@ services:
 
       # NATS cluster connection (message streaming)
       - NATS_URL=nats://nats-1:4222,nats://nats-2:4222,nats://nats-3:4222
-
-      # Kafka connection (message streaming)
-      - KAFKA_BROKERS=suho-kafka:9092
     volumes:
       - ./02-data-processing/data-bridge/config:/app/config:ro
       - ./shared:/app/shared:ro  # Project root shared (logging, config, publishers)
@@ -751,8 +675,6 @@ services:
       nats-2:
         condition: service_healthy
       nats-3:
-        condition: service_healthy
-      kafka:
         condition: service_healthy
       postgresql:
         condition: service_healthy
@@ -800,9 +722,6 @@ services:
       # NATS cluster for publishing aggregates
       - NATS_URL=nats://nats-1:4222,nats://nats-2:4222,nats://nats-3:4222
 
-      # Kafka for publishing aggregates (optional)
-      - KAFKA_BROKERS=suho-kafka:9092
-
       # Python
       - PYTHONUNBUFFERED=1
     volumes:
@@ -822,8 +741,6 @@ services:
       nats-2:
         condition: service_healthy
       nats-3:
-        condition: service_healthy
-      kafka:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python3", "/app/src/healthcheck.py"]
@@ -937,7 +854,6 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - CACHE_URL=${CACHE_URL}
       - NATS_URL=${NATS_URL}
-      - KAFKA_BROKERS=${KAFKA_BROKERS}
       - CENTRAL_HUB_URL=${CENTRAL_HUB_URL}
       - JWT_SECRET=${JWT_SECRET}
       - JWT_EXPIRES_IN=${JWT_EXPIRES_IN}
@@ -948,7 +864,6 @@ services:
       - HOT_RELOAD_ENABLED=${HOT_RELOAD_ENABLED}
       - CORS_ENABLED=${CORS_ENABLED}
       - WEBSOCKET_ENABLED=${WEBSOCKET_ENABLED}
-      - KAFKAJS_NO_PARTITIONER_WARNING=${KAFKAJS_NO_PARTITIONER_WARNING}
     volumes:
       # API Gateway source code
       - ./01-core-infrastructure/api-gateway/src:/app/src:rw
@@ -971,8 +886,6 @@ services:
       nats-2:
         condition: service_healthy
       nats-3:
-        condition: service_healthy
-      kafka:
         condition: service_healthy
       central-hub:
         condition: service_healthy
@@ -1041,21 +954,6 @@ volumes:
     driver: local
     labels:
       - "com.suho.data=nats-3"
-
-  kafka_data:
-    driver: local
-    labels:
-      - "com.suho.data=kafka"
-
-  zookeeper_data:
-    driver: local
-    labels:
-      - "com.suho.data=zookeeper"
-
-  zookeeper_logs:
-    driver: local
-    labels:
-      - "com.suho.data=zookeeper-logs"
 
   # Application volumes
   central-hub-components:

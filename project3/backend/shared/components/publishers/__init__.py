@@ -1,6 +1,6 @@
 """
-Shared Publishers for NATS+Kafka dual messaging
+Shared Publishers for NATS messaging
 """
-from .nats_kafka_publisher import NATSKafkaPublisher
+from .nats_kafka_publisher import NATSKafkaPublisher, NATSPublisher
 
-__all__ = ['NATSKafkaPublisher']
+__all__ = ['NATSKafkaPublisher', 'NATSPublisher']

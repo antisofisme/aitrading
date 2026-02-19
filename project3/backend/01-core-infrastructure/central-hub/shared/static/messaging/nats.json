@@ -104,7 +104,12 @@
   "streams": {
     "market_data_stream": {
       "description": "Market data stream (ephemeral, high throughput)",
-      "subjects": ["market.>"],
+      "subjects": [
+        "market.*.tick",
+        "market.*.5m", "market.*.15m", "market.*.30m",
+        "market.*.1h", "market.*.4h", "market.*.1d", "market.*.1w",
+        "market.*.price", "market.*.status"
+      ],
       "retention": "limits",
       "max_age": 300000,
       "max_msgs": 10000000,
@@ -123,12 +128,42 @@
     },
     "system_stream": {
       "description": "System events stream",
-      "subjects": ["system.>"],
+      "subjects": ["system.health.>", "system.config.>", "system.logs.>", "system.discovery.>"],
       "retention": "limits",
       "max_age": 86400000,
       "max_msgs": 100000,
       "storage": "file",
       "discard": "old"
+    },
+    "tick_archive_stream": {
+      "description": "Tick data archive (replaces Kafka tick_archive)",
+      "subjects": ["ticks.>"],
+      "retention": "limits",
+      "max_age": 604800000,
+      "max_bytes": 53687091200,
+      "storage": "file",
+      "discard": "old",
+      "num_replicas": 1
+    },
+    "aggregate_archive_stream": {
+      "description": "OHLCV aggregate archive (replaces Kafka aggregate_archive)",
+      "subjects": ["bars.>"],
+      "retention": "limits",
+      "max_age": 604800000,
+      "max_bytes": 53687091200,
+      "storage": "file",
+      "discard": "old",
+      "num_replicas": 1
+    },
+    "external_data_stream": {
+      "description": "External data archive (replaces Kafka market.external.*)",
+      "subjects": ["market.external.>"],
+      "retention": "limits",
+      "max_age": 2592000000,
+      "max_bytes": 10737418240,
+      "storage": "file",
+      "discard": "old",
+      "num_replicas": 1
     }
   },
   "consumers": {
@@ -144,6 +179,16 @@
       "stream": "signals_stream",
       "durable": true,
       "deliver_policy": "all",
+      "ack_policy": "explicit"
+    },
+    "tick_archive_consumer": {
+      "stream": "tick_archive_stream",
+      "durable": true,
+      "ack_policy": "explicit"
+    },
+    "aggregate_archive_consumer": {
+      "stream": "aggregate_archive_stream",
+      "durable": true,
       "ack_policy": "explicit"
     }
   },

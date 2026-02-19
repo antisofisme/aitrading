@@ -6,8 +6,6 @@ clickhouse-connect==0.6.8  # ClickHouse client for historical aggregation
 
 # Message Queue
 nats-py==2.8.0  # NATS async client
-kafka-python==2.0.2  # Kafka client
-lz4==4.3.3  # Kafka compression
 
 # Data Processing
 pandas==2.1.4  # Time series aggregation

@@ -70,29 +70,6 @@ def check_clickhouse():
         return False
 
 
-async def check_kafka():
-    """Check Kafka connection (non-critical - service has circuit breaker)"""
-    try:
-        from aiokafka import AIOKafkaProducer
-        from aiokafka.errors import KafkaConnectionError
-
-        kafka_brokers = os.getenv('KAFKA_BROKERS', 'localhost:9092')
-        producer = AIOKafkaProducer(
-            bootstrap_servers=kafka_brokers,
-            request_timeout_ms=3000
-        )
-        await producer.start()
-        await producer.stop()
-        print("Kafka: ✅", flush=True)
-        return True
-    except KafkaConnectionError:
-        print("Kafka: ⚠️  Not available (service will use circuit breaker)", flush=True)
-        return True  # Non-critical: circuit breaker handles Kafka issues
-    except Exception as e:
-        print(f"Kafka: ⚠️  {e} (service will use circuit breaker)", flush=True)
-        return True  # Non-critical: circuit breaker handles Kafka issues
-
-
 async def check_dragonflydb():
     """Check DragonflyDB connection"""
     try:
@@ -129,7 +106,6 @@ async def main():
         check_postgresql(),
         check_dragonflydb(),
         check_nats(),
-        check_kafka(),
         return_exceptions=True
     )
 
